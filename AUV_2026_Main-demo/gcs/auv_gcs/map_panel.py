@@ -42,7 +42,7 @@ class GridMapCanvas(QWidget):
 
     def __init__(self, arena_size_m: float = 20.0, parent=None):
         super().__init__(parent)
-        self.arena_size_m = arena_size_m  # -arena/2 .. +arena/2 or 0 .. arena
+        self.arena_size_m = arena_size_m
         self.min_x = -arena_size_m / 2.0
         self.max_x = arena_size_m / 2.0
         self.min_y = -arena_size_m / 2.0
@@ -89,7 +89,6 @@ class GridMapCanvas(QWidget):
         nx = (x - self.min_x) / (self.max_x - self.min_x)
         ny = (y - self.min_y) / (self.max_y - self.min_y)
         sx = left + nx * side
-        # Y increases upward in world coordinates, downward on screen
         sy = top + (1.0 - ny) * side
         return QPointF(sx, sy)
 
@@ -178,11 +177,9 @@ class GridMapCanvas(QWidget):
 
         left, top, side = self._plot_rect()
 
-        # Arena background
         painter.fillRect(self.rect(), QColor('#0b1120'))
         painter.fillRect(int(left), int(top), int(side), int(side), QColor('#0f172a'))
 
-        # Grid lines every 2 meters
         step_m = 2.0
         painter.setFont(QFont('Sans', 8))
         x_val = math.ceil(self.min_x / step_m) * step_m
@@ -207,7 +204,6 @@ class GridMapCanvas(QWidget):
             painter.drawText(4, int(p1.y()) + 4, f'{y_val:.0f}m')
             y_val += step_m
 
-        # Arena border
         painter.setPen(QPen(QColor('#475569'), 1.5))
         painter.drawRect(int(left), int(top), int(side), int(side))
 
@@ -241,12 +237,10 @@ class GridMapCanvas(QWidget):
             sp = self.world_to_screen(wx, wy)
             col = wp_colors[name]
 
-            # Zone circle
             painter.setPen(QPen(col, 1.0, Qt.DotLine))
             painter.setBrush(QColor(col.red(), col.green(), col.blue(), 25))
             painter.drawEllipse(sp, zone_px, zone_px)
 
-            # Marker
             painter.setPen(QPen(QColor('#0f172a'), 1.5))
             painter.setBrush(col)
             painter.drawEllipse(sp, 6.0, 6.0)
@@ -262,7 +256,7 @@ class GridMapCanvas(QWidget):
                 p2 = self.world_to_screen(*self.trail[i + 1])
                 painter.drawLine(p1, p2)
 
-        # Detected objects (distinct diamond/target icon)
+        # Detected objects
         for det in self.detections:
             sp = self.world_to_screen(det.x, det.y)
             is_sel = det.obj_id == self.selected_detection_id
@@ -284,7 +278,6 @@ class GridMapCanvas(QWidget):
         # AUV heading triangle
         auv_sp = self.world_to_screen(self.auv_x, self.auv_y)
         rad = math.radians(self.auv_yaw)
-        # Screen y is inverted, so sin sign flips for upward/downward screen drawing
         fx = math.cos(rad)
         fy = -math.sin(rad)
         lx = -fy
@@ -330,9 +323,16 @@ class MissionMapPanel(QGroupBox):
     - Object Detection area (list + map marker)
     """
 
+    ROUTE_ORDER = ('Kare 1', 'Kare 2', 'Varis')
+    DT_SEC = 0.12
+    SPEED_MPS = 2.2
+    ARRIVAL_RADIUS_M = 0.6
+
     def __init__(self, parent=None):
         super().__init__('SAHA HARİTASI (GRID), SEYİR, KARE BİLDİRİMİ & OBJE TESPİTİ', parent)
         self._sim_t = 0.0
+        self._route_index = 0
+        self._route_finished = False
         self._active_zone: Optional[str] = None
         self._zone_radius_m = 1.5
         self._det_counter = 0
@@ -342,7 +342,7 @@ class MissionMapPanel(QGroupBox):
 
         self._sim_timer = QTimer(self)
         self._sim_timer.timeout.connect(self._step_simulation)
-        self._sim_timer.start(120)
+        self._sim_timer.start(int(self.DT_SEC * 1000))
 
     def _init_detections(self) -> None:
         self._detections: List[DetectedObject] = [
@@ -367,7 +367,7 @@ class MissionMapPanel(QGroupBox):
         # Waypoint input row (Kare 1, Kare 2, Varis)
         wp_row = QHBoxLayout()
         self.cmb_target = QComboBox()
-        self.cmb_target.addItems(['Kare 1', 'Kare 2', 'Varis'])
+        self.cmb_target.addItems(list(self.ROUTE_ORDER))
 
         self.spin_x = QDoubleSpinBox()
         self.spin_x.setRange(-10.0, 10.0)
@@ -424,7 +424,6 @@ class MissionMapPanel(QGroupBox):
         right_col = QVBoxLayout()
         right_col.setSpacing(6)
 
-        # 1) Canli Telemetri
         tlm_box = QGroupBox('CANLI TELEMETRİ (SEYİR & YÖN)')
         tlm_layout = QVBoxLayout(tlm_box)
         tlm_layout.setSpacing(2)
@@ -437,7 +436,6 @@ class MissionMapPanel(QGroupBox):
             tlm_layout.addWidget(lbl)
         right_col.addWidget(tlm_box)
 
-        # 2) Kare Giris Bildirimi Kutusu
         alert_box = QGroupBox('KARE GİRİŞ BİLDİRİMİ')
         alert_layout = QVBoxLayout(alert_box)
         self.lbl_zone_alert = QLabel('Henüz Kare 1 / Kare 2 / Varış bölgesine girilmedi.')
@@ -449,7 +447,6 @@ class MissionMapPanel(QGroupBox):
         alert_layout.addWidget(self.lbl_zone_alert)
         right_col.addWidget(alert_box)
 
-        # 3) Obje Tespit Alani
         det_box = QGroupBox('OBJE TESPİT ALANI')
         det_layout = QVBoxLayout(det_box)
         det_layout.setSpacing(4)
@@ -473,6 +470,20 @@ class MissionMapPanel(QGroupBox):
 
         self._refresh_detection_list()
 
+    # --- Route helpers ---
+
+    def _active_route_points(self) -> List[Tuple[str, float, float]]:
+        pts: List[Tuple[str, float, float]] = []
+        for name in self.ROUTE_ORDER:
+            coord = self.canvas.waypoints.get(name)
+            if coord is not None:
+                pts.append((name, coord[0], coord[1]))
+        return pts
+
+    def _reset_route_progress(self) -> None:
+        self._route_index = 0
+        self._route_finished = False
+
     # --- Handlers ---
 
     def _on_canvas_clicked(self, wx: float, wy: float) -> None:
@@ -480,6 +491,7 @@ class MissionMapPanel(QGroupBox):
         self.spin_x.setValue(wx)
         self.spin_y.setValue(wy)
         self.canvas.set_waypoint(target, wx, wy)
+        self._reset_route_progress()
         self._advance_target_combo()
 
     def _on_add_waypoint_clicked(self) -> None:
@@ -487,6 +499,7 @@ class MissionMapPanel(QGroupBox):
         wx = float(self.spin_x.value())
         wy = float(self.spin_y.value())
         self.canvas.set_waypoint(target, wx, wy)
+        self._reset_route_progress()
         self._advance_target_combo()
 
     def _advance_target_combo(self) -> None:
@@ -497,6 +510,7 @@ class MissionMapPanel(QGroupBox):
     def _on_clear_waypoints(self) -> None:
         self.canvas.clear_waypoints()
         self.cmb_target.setCurrentIndex(0)
+        self._reset_route_progress()
         self._active_zone = None
         self._set_zone_alert('Rota temizlendi. Kare 1 / Kare 2 / Varış bekleniyor.', neutral=True)
 
@@ -514,7 +528,7 @@ class MissionMapPanel(QGroupBox):
     def _on_toggle_sim(self, checked: bool) -> None:
         if checked:
             self.btn_sim.setText('Simülasyon: Açık')
-            self._sim_timer.start(120)
+            self._sim_timer.start(int(self.DT_SEC * 1000))
         else:
             self.btn_sim.setText('Simülasyon: Durdu')
             self._sim_timer.stop()
@@ -569,7 +583,7 @@ class MissionMapPanel(QGroupBox):
 
     def _check_zone_entry(self, x: float, y: float) -> None:
         entered_now: Optional[str] = None
-        for name in ('Kare 1', 'Kare 2', 'Varis'):
+        for name in self.ROUTE_ORDER:
             pt = self.canvas.waypoints.get(name)
             if pt is not None:
                 wx, wy = pt
@@ -608,16 +622,46 @@ class MissionMapPanel(QGroupBox):
         self.lbl_trail.setText(f'Geçen Yol İzi: {n_pts} nokta ({dist_m:.2f} m)')
 
     def _step_simulation(self) -> None:
-        self._sim_t += 0.12
-        # Smooth figure-eight / orbit inside [-8, +8] m arena
-        x = 6.5 * math.sin(self._sim_t * 0.6)
-        y = 5.5 * math.sin(self._sim_t * 1.2)
-        dx = 6.5 * 0.6 * math.cos(self._sim_t * 0.6)
-        dy = 5.5 * 1.2 * math.cos(self._sim_t * 1.2)
-        yaw_deg = math.degrees(math.atan2(dy, dx))
-
+        self._sim_t += self.DT_SEC
         depth_m = 1.25 + 0.25 * math.sin(self._sim_t * 0.5)
         altitude_m = max(0.20, 3.00 - depth_m)
+
+        route_pts = self._active_route_points()
+        x = self.canvas.auv_x
+        y = self.canvas.auv_y
+        yaw_deg = self.canvas.auv_yaw
+
+        if route_pts:
+            if self._route_finished:
+                # Hold position at final point ('Varis') without looping
+                target_name, tx, ty = route_pts[-1]
+                x, y = tx, ty
+            else:
+                if self._route_index >= len(route_pts):
+                    self._route_index = len(route_pts) - 1
+                target_name, tx, ty = route_pts[self._route_index]
+                dx = tx - x
+                dy = ty - y
+                dist = math.hypot(dx, dy)
+                if dist > 1e-4:
+                    yaw_deg = math.degrees(math.atan2(dy, dx))
+                step_dist = self.SPEED_MPS * self.DT_SEC
+                if dist <= max(step_dist, self.ARRIVAL_RADIUS_M):
+                    x, y = tx, ty
+                    if self._route_index + 1 < len(route_pts):
+                        self._route_index += 1
+                    else:
+                        self._route_finished = True
+                else:
+                    x += (dx / dist) * step_dist
+                    y += (dy / dist) * step_dist
+        else:
+            # Fallback figure-eight when no waypoints are defined
+            x = 6.5 * math.sin(self._sim_t * 0.6)
+            y = 5.5 * math.sin(self._sim_t * 1.2)
+            dx = 6.5 * 0.6 * math.cos(self._sim_t * 0.6)
+            dy = 5.5 * 1.2 * math.cos(self._sim_t * 1.2)
+            yaw_deg = math.degrees(math.atan2(dy, dx))
 
         self.canvas.update_auv_pose(x, y, yaw_deg)
         self._update_telemetry_labels(depth_m=depth_m, altitude_m=altitude_m)

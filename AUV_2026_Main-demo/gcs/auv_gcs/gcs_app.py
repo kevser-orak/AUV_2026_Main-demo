@@ -2,14 +2,9 @@
 """
 Ground Control Station — main window.
 
-One window, everything the pilot needs: both video feeds, live telemetry, the
-AUTO/MANUAL switch, arming, emergency stop, and the Mini ROV release.
-
 Threading: the socket work lives in Link's own thread; this file runs entirely
 on the Qt thread and only ever reads Link's cached state. One 50 Hz timer polls
-the joystick and keyboard and sends exactly one CONTROL packet — the same
-packet carries the AUV sticks and the Mini ROV keys, which is what lets the
-pilot stabilise the AUV while flying the ROV.
+the joystick and keyboard and sends exactly one CONTROL packet.
 
     python3 -m auv_gcs.gcs_app --config ../config/gcs.yaml
 """
@@ -47,6 +42,7 @@ from auv_gcs import protocol
 from auv_gcs.joystick import Joystick
 from auv_gcs.keyboard import HELP_TEXT, KeyboardPilot
 from auv_gcs.link import Link
+from auv_gcs.map_panel import MissionMapPanel
 from auv_gcs.protocol import Button, ControlPacket, MODE_AUTO, MODE_MANUAL, MODE_NAMES
 from auv_gcs.video import VideoPane
 
@@ -85,12 +81,7 @@ DEFAULT_CONFIG = {
             'deadman': 4, 'boost': 5,
             'clear_estop': 6, 'release_minirov': 7,
         },
-        # Prefix that marks a badge as a PAD control rather than a keyboard
-        # key — the keyboard is simultaneously flying the mini-ROV, so a bare
-        # 'X' or 'A' is ambiguous. Set to '' to drop it.
         'pad_prefix': 'PAD',
-        # Cosmetic badges printed on the on-screen buttons. Override in
-        # gcs.yaml to match what is physically printed on the pad.
         'labels': {
             'arm': 'A', 'disarm': 'B', 'toggle_mode': 'X',
             'deadman': 'L1', 'boost': 'R1',
@@ -202,8 +193,6 @@ class GcsWindow(QMainWindow):
         self._tx_timer.timeout.connect(self._tick)
         self._tx_timer.start(int(1000 / rate))
 
-        # Function keys for the utility buttons. They produce no text(), so
-        # they can never collide with the mini-ROV letter keys.
         QShortcut(QKeySequence('F1'), self, self._open_manual)
         QShortcut(QKeySequence('F5'), self, self._refresh_window)
 
@@ -213,18 +202,6 @@ class GcsWindow(QMainWindow):
     # ------------------------------------------------------------- badges
 
     def _badge(self, action: str) -> str:
-        """
-        The controller shortcut to print on a button, e.g. ' [PAD X]'.
-
-        The prefix is not decoration. Bare letters read as keyboard keys, and
-        the keyboard is live at the same time flying the mini-ROV — pad X
-        toggles AUTO/MANUAL while keyboard x is the ROV's emergency stop, and
-        pad A arms while keyboard a yaws the ROV. Naming the device removes an
-        ambiguity nobody should be resolving mid-dive.
-
-        Empty when the action has no configured label, so a pad the operator
-        has remapped never shows a badge that lies about what to press.
-        """
         label = self.cfg['joystick'].get('labels', {}).get(action)
         return f'  [{self._pad_prefix()}{label}]' if label else ''
 
@@ -233,7 +210,6 @@ class GcsWindow(QMainWindow):
         return f'{prefix} ' if prefix else ''
 
     def _estop_badge(self) -> str:
-        """E-stop has three ways in; show the pad chord and the keyboard key."""
         chord = self.cfg['joystick'].get('labels', {}).get('estop')
         return f'{self._pad_prefix()}{chord} · Space' if chord else 'Space'
 
@@ -245,31 +221,27 @@ class GcsWindow(QMainWindow):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
 
-        # ---- Video column ----
+        # ---- Left column: Main AUV camera + Map/Grid/Telemetry/Detection panel ----
         video_cfg = self.cfg['video']
-        video_col = QVBoxLayout()
-        video_col.setSpacing(8)
+        left_col = QVBoxLayout()
+        left_col.setSpacing(8)
 
         aspect = bool(video_cfg.get('force_aspect_ratio', True))
         self.auv_video = VideoPane(
             'MAIN AUV — RealSense', int(video_cfg['auv_port']),
             sink=video_cfg['sink'], latency_ms=int(video_cfg['latency_ms']),
             force_aspect_ratio=aspect)
-        self.rov_video = VideoPane(
-            'MINI ROV — Pi Camera', int(video_cfg['minirov_port']),
-            sink=video_cfg['sink'], latency_ms=int(video_cfg['latency_ms']),
-            force_aspect_ratio=aspect)
+        self.mission_map = MissionMapPanel()
 
-        video_col.addWidget(self.auv_video, 1)
-        video_col.addWidget(self.rov_video, 1)
-        root.addLayout(video_col, 3)
+        left_col.addWidget(self.auv_video, 1)
+        left_col.addWidget(self.mission_map, 2)
+        root.addLayout(left_col, 3)
 
-        # ---- Telemetry / control column ----
+        # ---- Right column: telemetry / control ----
         side = QVBoxLayout()
         side.setSpacing(8)
         side.addWidget(self._build_status_box())
         side.addWidget(self._build_telemetry_box())
-        side.addWidget(self._build_minirov_box())
         side.addWidget(self._build_control_box())
         side.addStretch(1)
 
@@ -330,29 +302,6 @@ class GcsWindow(QMainWindow):
         grid.addWidget(self.r_thrust, 3, 0, 1, 3)
         return box
 
-    def _build_minirov_box(self) -> QGroupBox:
-        box = QGroupBox('MINI ROV')
-        grid = QGridLayout(box)
-        grid.setSpacing(4)
-
-        self.r_rov_link = Readout('STATUS', 'OFFLINE')
-        self.r_rov_armed = Readout('ARM', 'DISARMED')
-        self.r_rov_volt = Readout('BATTERY', '0.0 V')
-        self.r_rov_gain = Readout('KEY GAIN', '0.5')
-
-        grid.addWidget(self.r_rov_link, 0, 0)
-        grid.addWidget(self.r_rov_armed, 0, 1)
-        grid.addWidget(self.r_rov_volt, 0, 2)
-        grid.addWidget(self.r_rov_gain, 1, 0)
-
-        self.btn_release = QPushButton('RELEASE MINI ROV')
-        self.btn_release.setObjectName('release')
-        self.btn_release.setEnabled(False)
-        self.btn_release.setMinimumHeight(46)
-        self.btn_release.clicked.connect(self._on_release_clicked)
-        grid.addWidget(self.btn_release, 2, 0, 1, 3)
-        return box
-
     def _build_control_box(self) -> QGroupBox:
         box = QGroupBox('CONTROL')
         layout = QVBoxLayout(box)
@@ -377,16 +326,12 @@ class GcsWindow(QMainWindow):
         self.btn_estop.clicked.connect(self._toggle_estop)
         layout.addWidget(self.btn_estop)
 
-        # Utility row. Kept visually quieter than the flight controls above and
-        # placed below the e-stop, so neither can be hit while reaching for it.
         utility = QHBoxLayout()
         self.btn_refresh = QPushButton('↻  REFRESH WINDOW  [F5]')
         self.btn_refresh.setObjectName('utility')
         self.btn_refresh.setMinimumHeight(32)
         self.btn_refresh.setToolTip(
-            'Repaint the whole window and restart both video receivers. Use it '
-            'if anything renders wrong after a resize. Does not touch the link, '
-            'the arming state, or the vehicle.')
+            'Repaint the whole window and restart the video receiver.')
         self.btn_refresh.clicked.connect(self._refresh_window)
         utility.addWidget(self.btn_refresh)
 
@@ -425,9 +370,6 @@ class GcsWindow(QMainWindow):
                 color: #94a3b8; font-size: 11px; font-weight: bold;
                 background: #1e293b; padding: 3px; border-radius: 3px;
             }
-            /* The blanket QWidget rule above would otherwise repaint the
-               GStreamer surface in the panel colour. An ID selector outranks a
-               type selector, so this pins it to the video backdrop instead. */
             QWidget#videoSurface { background-color: #0b0f11; }
             QPushButton {
                 background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
@@ -440,9 +382,6 @@ class GcsWindow(QMainWindow):
                 font-size: 15px;
             }
             QPushButton#estop:hover { background: #991b1b; }
-            QPushButton#release:enabled {
-                background: #78350f; border-color: #d97706; color: #fef3c7;
-            }
             QPushButton#utility {
                 background: transparent; border-color: #334155;
                 color: #94a3b8; font-weight: normal; font-size: 11px;
@@ -457,11 +396,8 @@ class GcsWindow(QMainWindow):
         js = self.joystick.poll()
         rov = self.keyboard.poll()
 
-        # ---- Edge-triggered joystick actions ----
         if js['toggle_mode']:
             self._toggle_mode()
-        if js['release_minirov']:
-            self._on_release_clicked()
         if js['estop'] and not self.estop:
             self._set_estop(True)
         if js['clear_estop'] and self.estop:
@@ -472,20 +408,17 @@ class GcsWindow(QMainWindow):
         elif js['buttons'] & Button.DISARM:
             self.armed = False
 
-        # ---- One packet carries both vehicles ----
         packet = ControlPacket(
             mode=self.mode,
             armed=self.armed,
             surge=js['surge'], sway=js['sway'],
             heave=js['heave'], yaw=js['yaw'],
-            # rov_sway stays at its 0.0 default — the Mini ROV cannot strafe.
             rov_surge=rov['surge'],
             rov_heave=rov['heave'], rov_yaw=rov['yaw'],
             buttons=js['buttons'] | rov['buttons'],
         )
         self.link.send_control(packet)
 
-        # Probe the round trip once a second rather than every tick.
         self._ping_divider += 1
         if self._ping_divider >= max(1, int(self.cfg['link']['send_rate_hz'])):
             self._ping_divider = 0
@@ -544,27 +477,6 @@ class GcsWindow(QMainWindow):
         else:
             self.r_thrust.set('—')
 
-        # ---- Mini ROV ----
-        self.r_rov_link.set('ONLINE' if tlm.minirov_online else 'OFFLINE',
-                            self.OK if tlm.minirov_online else self.IDLE)
-        self.r_rov_armed.set('ARMED' if tlm.minirov_armed else 'DISARMED',
-                             self.BAD if tlm.minirov_armed else self.IDLE)
-        self.r_rov_volt.set(f'{tlm.minirov_voltage:.1f} V')
-        self.r_rov_gain.set(f'{self.keyboard.gain:.1f}')
-
-        # The release is only offered when the vehicle says it is at the pipe,
-        # so nobody can drop the ROV mid-transit by fumbling a button.
-        can_release = online and tlm.mission_state == 'PIPE_DETECTED'
-        self.btn_release.setEnabled(can_release and not tlm.minirov_released)
-        if tlm.minirov_released:
-            self.btn_release.setText('MINI ROV RELEASED')
-        elif can_release:
-            self.btn_release.setText(
-                f'RELEASE MINI ROV  ▸ READY{self._badge("release_minirov")}')
-        else:
-            self.btn_release.setText('RELEASE MINI ROV  (awaiting PIPE_DETECTED)')
-
-        # ---- Buttons ----
         mode_badge = self._badge('toggle_mode')
         self.btn_mode.setText(
             f'SWITCH TO AUTO{mode_badge}' if self.mode == MODE_MANUAL
@@ -610,36 +522,16 @@ class GcsWindow(QMainWindow):
             self.status.showMessage('Emergency stop cleared', 3000)
 
     def _refresh_window(self) -> None:
-        """
-        Repaint the entire window and restart both video receivers.
-
-        Deliberately touches nothing else: the link keeps running, control
-        packets keep flowing at 50 Hz, arming and mode are untouched, and the
-        vehicle never notices. Clearing a rendering glitch must never be a
-        reason to drop the pilot's authority for a moment.
-        """
-        # 1. Every Qt widget repaints, clearing artifacts left around the
-        #    native video windows and anywhere else the compositor smeared.
         for widget in self.findChildren(QWidget):
             widget.update()
         self.update()
-
-        # 2. Both receivers come back against a freshly queried XID, which is
-        #    what repairs a sink that was left painting into a dead window.
         self.auv_video.restart()
-        self.rov_video.restart()
-
-        # 3. Flush the repaints now rather than at the next event-loop idle,
-        #    so the window is visibly clean the moment the click lands.
+        self.mission_map.refresh()
         QApplication.processEvents()
-
-        self.status.showMessage('Window refreshed · video receivers restarting…', 4000)
-        # Keyboard focus follows the click to the button; take it back or the
-        # mini-ROV keys stop working until the user clicks the window again.
+        self.status.showMessage('Window refreshed · video receiver restarting…', 4000)
         self.setFocus()
 
     def _open_manual(self) -> None:
-        """Open the local field manual in the default browser."""
         manual = os.path.normpath(os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             '..', '..', 'docs', 'manual.html'))
@@ -655,7 +547,7 @@ class GcsWindow(QMainWindow):
 
         try:
             opened = webbrowser.open(f'file://{manual}')
-        except Exception as exc:  # noqa: BLE001 - a browser must never kill the GCS
+        except Exception as exc:  # noqa: BLE001
             opened = False
             self.status.showMessage(f'Could not open the manual: {exc}', 6000)
 
@@ -668,26 +560,9 @@ class GcsWindow(QMainWindow):
 
         self.setFocus()
 
-    def _on_release_clicked(self) -> None:
-        tlm = self.link.telemetry
-        if tlm.mission_state != 'PIPE_DETECTED':
-            self.status.showMessage(
-                'Release refused — the vehicle is not in PIPE_DETECTED.', 4000)
-            return
-
-        reply = QMessageBox.question(
-            self, 'Release Mini ROV',
-            'Fire the solenoid and release the Mini ROV?\n\n'
-            'This is a physical, one-way action.',
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-
-        if reply == QMessageBox.Yes:
-            self.link.send_release_minirov()
-            self.status.showMessage('Mini ROV release command sent', 5000)
-
     # -------------------------------------------------------------- events
 
-    def keyPressEvent(self, event):  # noqa: N802 - Qt naming
+    def keyPressEvent(self, event):  # noqa: N802
         if event.isAutoRepeat():
             return
         if event.key() == Qt.Key_Space:
@@ -697,22 +572,21 @@ class GcsWindow(QMainWindow):
         if text:
             self.keyboard.press(text)
 
-    def keyReleaseEvent(self, event):  # noqa: N802 - Qt naming
+    def keyReleaseEvent(self, event):  # noqa: N802
         if event.isAutoRepeat():
             return
         text = event.text()
         if text:
             self.keyboard.release(text)
 
-    def focusOutEvent(self, event):  # noqa: N802 - Qt naming
-        # Losing focus must not leave a ROV thruster latched on.
+    def focusOutEvent(self, event):  # noqa: N802
         self.keyboard.release_all()
         super().focusOutEvent(event)
 
-    def closeEvent(self, event):  # noqa: N802 - Qt naming
+    def closeEvent(self, event):  # noqa: N802
         self._tx_timer.stop()
         self.auv_video.stop()
-        self.rov_video.stop()
+        self.mission_map.stop()
         self.joystick.close()
         self.link.close()
         super().closeEvent(event)
