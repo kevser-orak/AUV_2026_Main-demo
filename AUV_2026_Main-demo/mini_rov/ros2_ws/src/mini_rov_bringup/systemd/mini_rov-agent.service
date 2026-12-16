@@ -1,0 +1,28 @@
+[Unit]
+Description=Huma AUV Mini ROV remote activation agent
+Documentation=file:///home/ubuntu/AUV_2026_Main/mini_rov/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+EnvironmentFile=/etc/default/mini_rov
+
+ExecStart=/bin/bash -lc 'source /opt/ros/${ROS_DISTRO}/setup.bash && source ${MINI_ROV_WS}/install/setup.bash && exec ros2 run mini_rov_bringup mini_rov_agent.py --ros-args -r __ns:=/mini_rov'
+
+# The agent is the last line of remote access. If it dies, the Pi becomes an
+# SSH-only box again - so restart it hard, always, with no start limit.
+Restart=always
+RestartSec=2
+StartLimitIntervalSec=0
+
+KillSignal=SIGINT
+TimeoutStopSec=5
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mini_rov-agent
+
+[Install]
+WantedBy=multi-user.target

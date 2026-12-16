@@ -1,0 +1,64 @@
+# ─────────────────────────────────────────────────────────
+# RealSense D435i Camera Node Parameters (IMU + video)
+#
+# One process owns the camera: it publishes the IMU the state estimator needs
+# AND streams the colour image to the ground station. Two processes cannot
+# share a RealSense, which is why these live in the same node.
+# ─────────────────────────────────────────────────────────
+realsense_camera_node:
+  ros__parameters:
+    # ── IMU ───────────────────────────────────────────────
+    # Accelerometer frame rate (Hz)
+    # Supported by this D435i firmware: 100, 200, 400
+    accel_fps: 200
+
+    # Gyroscope frame rate (Hz)
+    # Supported by D435i: 200, 400
+    gyro_fps: 400
+
+    # ROS topic to publish IMU messages on
+    # Must match state_estimator_node subscription topic
+    topic_name: "/sensor/imu/raw"
+
+    # TF frame ID attached to IMU messages
+    # Aligned with AUV base_link convention
+    frame_id: "base_link"
+
+    # Periodic logging of IMU rates and values
+    enable_logging: false
+
+    # How often (seconds) to log a summary line
+    log_interval_sec: 5.0
+
+    # Gyro bias is averaged at start-up. The vehicle must be STILL during this.
+    calibrate_on_start: true
+    calibration_duration_sec: 2.0
+
+    # ── Video ─────────────────────────────────────────────
+    # false -> pure IMU node, exactly the old imu_node behaviour
+    enable_video: true
+
+    video_width: 640
+    video_height: 480
+    video_framerate: 30
+    video_bitrate_bps: 2000000
+
+    # nvv4l2h264enc = Jetson hardware encoder (use this on the vehicle)
+    # x264enc       = software fallback for desktop/bench runs
+    # v4l2h264enc   = generic V4L2 M2M hardware encoder
+    video_encoder: "nvv4l2h264enc"
+
+    # Ground station. Overridden by the master launch's gcs_ip argument.
+    video_host: "192.168.1.50"
+    video_port: 5600
+
+    # Seconds to wait before respawning a died encoder
+    video_restart_delay: 3.0
+
+    # Frames buffered between the camera callback and the encoder. Kept small
+    # on purpose: when the encoder falls behind we DROP frames rather than
+    # block the callback thread, because that thread also carries the gyro.
+    video_queue_depth: 3
+
+    # Build and log the pipeline without spawning it (bench testing)
+    video_dry_run: false

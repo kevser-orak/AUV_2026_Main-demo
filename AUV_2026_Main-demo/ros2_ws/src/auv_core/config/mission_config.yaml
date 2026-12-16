@@ -1,0 +1,21 @@
+# =============================================================================
+# AUV Mission Configuration — TEKNOFEST İleri Kategori Görevi
+# =============================================================================
+# Görev Adımları:
+# 1. Başlangıç Alanından Çıkış: Minimum 15 saniye düz ileri gidiş
+# 2. Sağa 90° dönüş
+# 3. Minimum 15 saniye düz gidiş
+# 4. Minimum 1 metre çapında 360° daire manevrası (Saat yönünde - CW)
+# 5. Minimum 15 saniye düz gidiş
+# 6. Sağa 90° dönüş
+# 7. Minimum 15 saniye düz gidiş (Başlangıç alanına dönüş)
+# =============================================================================
+
+global:
+  vertical_force: 0.0 # Sabit dikey itki (Derinliği korumak/batmak için)
+  loop_rate_hz: 10    # Planner döngü frekansı
+
+mission:
+  # --- Başlangıç Beklemesi ---
+  - type: "wait"
+    duration: 20.0

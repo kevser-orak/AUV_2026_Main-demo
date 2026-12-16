@@ -1,0 +1,11 @@
+# Ground Control Station dependencies.
+#
+#   pip3 install -r requirements.txt --break-system-packages
+#
+# GStreamer is NOT a pip package — install it from the system:
+#   sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good \
+#                    gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+PyQt5>=5.15
+pygame>=2.1
+PyYAML>=5.4

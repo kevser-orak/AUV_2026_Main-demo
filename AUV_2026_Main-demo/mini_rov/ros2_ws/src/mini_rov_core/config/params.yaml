@@ -1,0 +1,17 @@
+mini_rov_core:
+  pid_controller_node:
+    ros__parameters:
+      kp: 1.0
+      ki: 0.1
+      kd: 0.05
+      
+  thruster_allocator_node:
+    ros__parameters:
+      motor_count: 6
+      max_pwm: 1900
+      min_pwm: 1100
+
+  imu_publisher_node:
+    ros__parameters:
+      i2c_bus: 1
+      i2c_address: 0x68

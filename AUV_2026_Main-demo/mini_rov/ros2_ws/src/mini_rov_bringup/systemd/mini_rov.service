@@ -1,0 +1,40 @@
+[Unit]
+Description=Huma AUV Mini ROV control stack
+Documentation=file:///home/ubuntu/AUV_2026_Main/mini_rov/README.md
+# The tether link must exist before DDS tries to bind to it.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+EnvironmentFile=/etc/default/mini_rov
+
+# `bash -lc` so the ROS setup scripts can be sourced; `exec` so systemd tracks
+# the real ros2 process rather than the shell wrapping it (otherwise stopping
+# the unit leaves orphaned nodes holding the serial port).
+ExecStart=/bin/bash -lc 'source /opt/ros/${ROS_DISTRO}/setup.bash && source ${MINI_ROV_WS}/install/setup.bash && exec ros2 launch mini_rov_bringup bringup.launch.py ${MINI_ROV_LAUNCH_ARGS}'
+
+# A crashed control stack must come back on its own: nobody can SSH into a ROV
+# that is already in the water.
+Restart=always
+RestartSec=3
+
+# But do not thrash forever on a genuinely broken build - back off instead, so
+# the agent stays responsive and can report what is wrong.
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+# The control loop must not be swapped out or starved on a 512 MB board.
+Nice=-5
+OOMScoreAdjust=-500
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mini_rov
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+# Installed to /etc/sudoers.d/mini_rov-agent (mode 0440).
+#
+# Lets the agent control exactly one unit and nothing else. Deliberately NOT a
+# blanket systemctl grant: the agent is reachable from the network, so its
+# privileges are the ROV's attack surface.
+ubuntu ALL=(root) NOPASSWD: /usr/bin/systemctl start mini_rov.service, /usr/bin/systemctl stop mini_rov.service, /usr/bin/systemctl restart mini_rov.service, /usr/bin/systemctl is-active mini_rov.service
+ubuntu ALL=(root) NOPASSWD: /bin/systemctl start mini_rov.service, /bin/systemctl stop mini_rov.service, /bin/systemctl restart mini_rov.service, /bin/systemctl is-active mini_rov.service

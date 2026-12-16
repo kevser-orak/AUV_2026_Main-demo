@@ -1,0 +1,251 @@
+# =============================================================================
+# AUV 2026 — Centralised System Configuration
+# =============================================================================
+# EVERY tunable for the Jetson stack lives here. Nothing in this file requires
+# a rebuild: edit, relaunch, tune. Live-tunable values can also be poked with
+#   ros2 param set /<node> <name> <value>
+#
+# The `/**/` prefix matches the node whatever namespace it ends up in, the same
+# convention the Mini ROV's mini_rov.yaml uses.
+#
+# The RealSense camera node keeps its own file:
+#   ros2_ws/src/realsense_imu/config/imu_params.yaml
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# LINE FOLLOWER MISSION — the state machine
+# -----------------------------------------------------------------------------
+/**/line_follower_mission:
+  ros__parameters:
+    loop_rate_hz: 20.0
+
+    # Topic the line detection node publishes std_msgs/String on. Valid values:
+    #   GO_STRAIGHT · TURN_LEFT · TURN_RIGHT · STOP · LINE_LOST · PIPE_DETECTED
+    line_command_topic: "/perception/line_command"
+
+    # --- Speeds (normalised -1..1, scaled by waypoint_tracker max_force_newtons)
+    forward_force: 0.30           # cruise force while GO_STRAIGHT
+    search_forward_force: 0.0     # 0.0 = hover in place while searching;
+                                  # a small value (0.05-0.10) creeps forward
+    vertical_force: 0.0           # constant heave, e.g. to hold depth
+
+    # --- Turning. Each TURN_* command steps the heading by turn_step_deg and
+    #     holds ZERO forward force until it settles: motion stays sequential.
+    turn_step_deg: 30.0
+    turn_yaw_threshold_rad: 0.15  # ~8.6 deg — "close enough" band
+    turn_settle_sec: 1.0          # must stay in the band this long
+    turn_timeout_sec: 20.0        # give up and move on rather than hang
+
+    # Minimum time in GO_STRAIGHT before another command is accepted. Stops a
+    # chattering detector from stuttering the vehicle.
+    straight_min_hold_sec: 0.5
+
+    # --- Failsafe ---
+    line_timeout_sec: 2.0         # no command -> stop, hover, SEARCHING_LINE
+    line_lost_abort_sec: 15.0     # still nothing -> STOP
+    stop_disarms: false           # true = cut thrust entirely in STOP
+
+    # --- Pipe / miniROV release ---
+    post_release_hold_sec: 5.0    # station-keep this long after the solenoid
+    resume_after_release: true    # true = go back to following the line
+
+    state_log_period_sec: 1.0
+
+
+# -----------------------------------------------------------------------------
+# VISUAL SERVO — OpenCV track following, dedicated yaw loop
+# -----------------------------------------------------------------------------
+# Consumes the UDP telemetry emitted by opencv_line_detection/run_vision.py.
+# The detector is a plain script, not a ROS node, so this is the boundary
+# between the two processes.
+#
+# Set cmd_mux initial_mode (or publish /control/mode) to "VISUAL" to fly on it.
+/**/visual_servo_node:
+  ros__parameters:
+    vision_bind_address: "127.0.0.1"
+    vision_port: 9100
+    loop_rate_hz: 50.0
+
+    # --- Dedicated yaw PID. Setpoint is fixed at 0 deg (track on the nose).
+    #     Gains are N*m PER DEGREE — this loop is isolated from the IMU heading
+    #     PID in waypoint_tracker_node, which works in radians. Do not copy
+    #     gains between the two.
+    pid_visual_yaw_kp: 0.25
+    pid_visual_yaw_ki: 0.01
+    pid_visual_yaw_kd: 0.04
+    pid_visual_yaw_deadzone_deg: 2.0    # inside this, call it centred
+    pid_visual_yaw_max_torque: 8.0      # N*m, matches manual yaw authority
+    pid_visual_yaw_d_filter: 0.6        # 0 disables; vision angle is noisy
+    yaw_sign: 1.0                       # flip to -1.0 if the hull yaws the
+                                        # wrong way — verify on blocks first
+
+    # --- Motion while TAKIP ---
+    surge_force_n: 8.0            # constant forward thrust while following
+    vertical_force_n: 0.0         # constant heave, e.g. to hold depth
+    max_angle_for_surge_deg: 35.0 # beyond this, rotate in place instead
+
+    # --- Failsafe ---
+    max_valid_angle_deg: 80.0     # wilder than this is detector noise
+    vision_timeout_sec: 0.5       # no telemetry for this long -> LOST -> stop
+    stop_latches: true            # DUR is terminal until /mission/resume
+    lost_latches: false           # a dropout recovers by itself
+    arm_while_tracking: true
+    state_log_period_sec: 1.0
+
+
+# -----------------------------------------------------------------------------
+# COMMAND MUX — arbitrates autonomous vs visual vs manual
+# -----------------------------------------------------------------------------
+/**/cmd_mux:
+  ros__parameters:
+    publish_rate_hz: 50.0
+
+    # A source older than its timeout is treated as absent and the mux emits a
+    # zero wrench. These must be looser than the publishers' own rates but
+    # tighter than anything that would let the vehicle coast.
+    auto_timeout_sec: 1.0
+    manual_timeout_sec: 0.5
+    stab_timeout_sec: 1.0
+    visual_timeout_sec: 0.5
+
+    # How long a /control/visual_override message stays trusted. Past this the
+    # mux assumes the visual servo died and HOLDS THE STOP ASSERTED — failing
+    # closed, so a crashed vision stack cannot silently release the stop it was
+    # holding. Must be comfortably longer than the servo's publish period.
+    override_timeout_sec: 1.0
+
+    initial_mode: "AUTO"          # "VISUAL" to fly the camera loop
+    start_armed: false
+
+
+# -----------------------------------------------------------------------------
+# COMMS BRIDGE — Jetson <-> Ground Station
+# -----------------------------------------------------------------------------
+/**/comms_bridge:
+  ros__parameters:
+    # Ground laptop address. Overridden by the master launch's gcs_ip argument.
+    gcs_ip: "192.168.1.50"
+    bind_address: "0.0.0.0"
+
+    control_port: 9000            # GCS -> Jetson (must match gcs.yaml)
+    telemetry_port: 9001          # Jetson -> GCS
+
+    telemetry_rate_hz: 20.0
+    uplink_rate_hz: 50.0
+
+    # No control packet for this long -> zero the manual wrench and fall back
+    # to failsafe_mode. The mission's own line failsafe then hovers the vehicle.
+    gcs_timeout_sec: 0.5
+    failsafe_mode: "AUTO"
+
+    # --- Manual authority. Stick (-1..1) -> body force (N) / torque (N*m).
+    max_manual_surge: 25.0
+    max_manual_sway: 25.0
+    max_manual_heave: 25.0
+    max_manual_yaw_torque: 8.0
+    boost_gain: 1.5               # multiplier while the boost button is held
+
+    # true = manual input only counts while the dead-man (LB) is held. This is
+    # what makes seizing control instantly safe: let go and authority drops.
+    require_deadman: true
+
+    # Mini ROV pilot scaling. The Pi's safety supervisor clamps to +/-1 anyway.
+    minirov_linear_gain: 1.0
+    minirov_angular_gain: 1.0
+
+
+# -----------------------------------------------------------------------------
+# WAYPOINT TRACKER — PID cascade
+# -----------------------------------------------------------------------------
+/**/waypoint_tracker_node:
+  ros__parameters:
+    # Autonomous wrench goes to the mux, not straight to the allocator.
+    wrench_topic: "/control/wrench_auto"
+    stab_wrench_topic: "/control/wrench_stab"
+
+    max_force_newtons: 30.0
+    min_force_newtons: -30.0
+
+    # Attitude older than this stops the loop and resets the PIDs rather than
+    # letting it drive torque from a frozen quaternion.
+    odom_timeout_sec: 1.0
+
+    # Heading hold. This is the loop the line follower's turns ride on.
+    pid_yaw_kp: 5.0
+    pid_yaw_ki: 0.12
+    pid_yaw_kd: 0.1
+    pid_yaw_deadzone: 0.0349      # 2 deg
+    pid_yaw_ff_gain: 10.0
+
+    pid_roll_kp: 0.0
+    pid_roll_ki: 0.0
+    pid_roll_kd: 0.0
+    pid_roll_deadzone: 0.087266   # 5 deg
+
+    pid_pitch_kp: 1.0
+    pid_pitch_ki: 0.0
+    pid_pitch_kd: 0.0
+    pid_pitch_deadzone: 0.087266  # 5 deg
+
+
+# -----------------------------------------------------------------------------
+# STATE ESTIMATOR
+# -----------------------------------------------------------------------------
+/**/state_estimator_node:
+  ros__parameters:
+    rho: 1000.0
+    g: 9.80665
+    mass: 15.0
+    cd: 0.25
+    frontal_area: 0.08
+    max_thrust_n: 35.0
+    filter_alpha: 0.98
+
+
+# -----------------------------------------------------------------------------
+# THRUSTER ALLOCATOR
+# -----------------------------------------------------------------------------
+/**/thruster_allocator_node:
+  ros__parameters:
+    max_force_newtons: 30.0
+    min_force_newtons: -30.0
+    command_delay_sec: 0.0        # >0 adds a safety delay before motors spin
+
+    # Thruster Allocation Matrix, 6 rows (Fx Fy Fz Mx My Mz) x 6 motors,
+    # row-major. Matches the current mechanical design.
+    tam: [
+       0.6118, -0.6118, -0.6118,  0.6118,  0.0000,  0.0000,   # Fx surge
+      -0.6118, -0.6118, -0.6118, -0.6118,  0.0000,  0.0000,   # Fy sway
+      -0.5015,  0.5015,  0.5015, -0.5015,  1.0000, -1.0000,   # Fz heave
+       0.0000,  0.0000,  0.0000,  0.0000,  0.18732, 0.18732,  # Mx roll
+       0.105322, -0.105322, 0.054862, -0.054862, 0.0, 0.0,    # My pitch
+      -0.206140, -0.206140, 0.236907, 0.236907, 0.0, 0.0,     # Mz yaw
+    ]
+
+
+# -----------------------------------------------------------------------------
+# HARDWARE BRIDGE — STM32F401 over USB serial
+# -----------------------------------------------------------------------------
+/**/hw_bridge_node:
+  ros__parameters:
+    port: "/dev/ttyACM0"
+    baudrate: 115200
+    use_mock: false               # true = simulate telemetry, no hardware
+    heartbeat_period: 0.02        # 50 Hz control frames to the STM32
+    pole_pairs: 7
+    elevator_offset: 0.0
+
+    # No /control/thrusters for this long -> send neutral and drop the arm bit,
+    # so a crashed control stack cannot leave the vehicle thrusting. Must be
+    # shorter than the STM32's own 500 ms failsafe to be the first line.
+    command_timeout_sec: 0.4
+
+
+# -----------------------------------------------------------------------------
+# MINI ROV RELEASE — solenoid
+# -----------------------------------------------------------------------------
+/**/minirov_release_node:
+  ros__parameters:
+    hold_duration_sec: 3.0        # how long the solenoid stays energised
+    auto_retract: true

@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  auv_dev_pc:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.pc
+    container_name: auv_dev_pc_container
+    network_mode: host
+    privileged: true
+    volumes:
+      - ..:/workspace
+      - /dev:/dev
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ~/.Xauthority:/root/.Xauthority:rw
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DISPLAY=${DISPLAY}
+    stdin_open: true
+    tty: true
+    working_dir: /workspace
+    command: bash

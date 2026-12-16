@@ -1,0 +1,36 @@
+.venv/
+venv/
+# STM32 Makefile project
+build/
+*.o
+*.elf  
+*.bin
+*.hex
+*.map
+*.lst
+*.su
+
+# OS and IDE files
+.DS_Store
+.vscode/
+
+# ROS 2 Workspace build artifacts
+ros2_ws/install/
+ros2_ws/build/
+ros2_ws/log/
+
+# Python caches and compiles
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ipynb_checkpoints/
+
+.zip
+
+
+
+build/
+install/
+log/

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Cyclone DDS tuning for the Jetson <-> Pi Zero 2W tether link.
+
+  Use it on BOTH machines:
+      export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      export CYCLONEDDS_URI=file:///path/to/cyclonedds.xml
+
+  Why this file exists: out of the box DDS discovers peers by spraying SPDP
+  multicast announcements across every interface. On a 512 MB Pi Zero 2W sharing
+  one link with an H.264 video stream, that is wasted CPU and wasted tether
+  bandwidth - and if the ROV is ever bridged onto a venue's wifi, it also means
+  discovering every unrelated ROS 2 machine in the building.
+
+  So: multicast off, exactly two known peers, one network interface.
+-->
+<CycloneDDS xmlns="https://cdds.io/config"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+            xsi:schemaLocation="https://cdds.io/config https://raw.githubusercontent.com/eclipse-cyclonedds/cyclonedds/master/etc/cyclonedds.xsd">
+  <Domain id="any">
+
+    <General>
+      <!-- Pin to the tether NIC. Change to the real interface name on each
+           machine (eth0 on the Pi, usually eth0 or enP8p1s0 on the Jetson). -->
+      <Interfaces>
+        <NetworkInterface name="eth0" priority="default" multicast="false"/>
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+      <!-- Comfortably above our largest message; keeps IP fragmentation off the
+           tether for everything except the (non-DDS) video stream. -->
+      <MaxMessageSize>8192B</MaxMessageSize>
+    </General>
+
+    <Discovery>
+      <!-- Static peer list replaces multicast discovery entirely. Set these to
+           the real addresses of the two machines. -->
+      <Peers>
+        <Peer address="192.168.1.100"/>  <!-- Mini ROV  (Pi Zero 2W) -->
+        <Peer address="192.168.1.10"/>   <!-- Main vehicle (Jetson)  -->
+      </Peers>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <!-- Re-announce often enough that a tether reconnect recovers in a couple
+           of seconds rather than the 30 s default. -->
+      <MaxAutoParticipantIndex>10</MaxAutoParticipantIndex>
+      <LeaseDuration>3s</LeaseDuration>
+    </Discovery>
+
+    <Internal>
+      <!-- Small receive buffers: this link carries a few kB/s of telemetry, not
+           point clouds. Keeping them small keeps RAM free on the Pi. -->
+      <MinimumSocketReceiveBufferSize>256KiB</MinimumSocketReceiveBufferSize>
+      <Watermarks>
+        <WhcHigh>64kB</WhcHigh>
+      </Watermarks>
+    </Internal>
+
+    <Tracing>
+      <Verbosity>warning</Verbosity>
+      <OutputFile>stderr</OutputFile>
+    </Tracing>
+
+  </Domain>
+</CycloneDDS>

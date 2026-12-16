@@ -1,0 +1,5 @@
+# Yalnızca ROS 2 workspace ortamında derleme sonucu oluşan geçici dosyaları yoksayar
+build/
+install/
+log/
+.colconignore

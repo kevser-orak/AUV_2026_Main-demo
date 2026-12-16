@@ -1,0 +1,1184 @@
+<meta charset="utf-8">
+<title>AUV 2026 Field Manual</title>
+<style>
+  /* ─────────────────────────────────────────────────────────────
+     Tokens — light is the base; dark redefines tokens only.
+     Colour logic follows depth: the surface is warm (signal
+     orange, topside), the vehicle is cool (cyan, submerged),
+     the deployable sits between them (olive).
+     ───────────────────────────────────────────────────────────── */
+  :root {
+    --ground:      #EBE9E3;
+    --surface:     #F7F6F2;
+    --surface-2:   #E2DFD7;
+    --ink:         #1B1A17;
+    --ink-soft:    #55524A;
+    --ink-faint:   #86827A;
+    --rule:        #D3CFC5;
+    --rule-strong: #B8B3A6;
+
+    --accent:      #B4430F;
+    --accent-soft: #F0E2D8;
+
+    --jetson:      #0B6A80;
+    --jetson-soft: #D8E8ED;
+    --ground-stn:  #B4430F;
+    --ground-soft: #F0E2D8;
+    --rov:         #4A6B14;
+    --rov-soft:    #E2E9D2;
+
+    --danger:      #9B1C31;
+    --danger-soft: #F2DDE1;
+    --caution:     #8A5A00;
+    --caution-soft:#F4E8D0;
+    --safe:        #2F6B4F;
+
+    --code-bg:     #1E2427;
+    --code-ink:    #DFE5E4;
+    --code-dim:    #7E8D91;
+
+    --shadow: 0 1px 2px rgba(27,26,23,.06), 0 4px 14px rgba(27,26,23,.05);
+
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo,
+            Consolas, "DejaVu Sans Mono", monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+            "Helvetica Neue", Arial, sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:      #14181A;
+      --surface:     #1B2023;
+      --surface-2:   #242B2E;
+      --ink:         #E6E7E4;
+      --ink-soft:    #A8ADA9;
+      --ink-faint:   #7B817E;
+      --rule:        #2C3437;
+      --rule-strong: #3D4649;
+
+      --accent:      #E8813F;
+      --accent-soft: #33231A;
+
+      --jetson:      #4FB6CE;
+      --jetson-soft: #16303A;
+      --ground-stn:  #E8813F;
+      --ground-soft: #33231A;
+      --rov:         #9DBF5B;
+      --rov-soft:    #232C16;
+
+      --danger:      #E8657E;
+      --danger-soft: #351920;
+      --caution:     #D9A441;
+      --caution-soft:#31280F;
+      --safe:        #5FB98C;
+
+      --code-bg:     #0E1214;
+      --code-ink:    #DFE5E4;
+      --code-dim:    #6C7A7E;
+
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground:      #14181A;
+    --surface:     #1B2023;
+    --surface-2:   #242B2E;
+    --ink:         #E6E7E4;
+    --ink-soft:    #A8ADA9;
+    --ink-faint:   #7B817E;
+    --rule:        #2C3437;
+    --rule-strong: #3D4649;
+
+    --accent:      #E8813F;
+    --accent-soft: #33231A;
+
+    --jetson:      #4FB6CE;
+    --jetson-soft: #16303A;
+    --ground-stn:  #E8813F;
+    --ground-soft: #33231A;
+    --rov:         #9DBF5B;
+    --rov-soft:    #232C16;
+
+    --danger:      #E8657E;
+    --danger-soft: #351920;
+    --caution:     #D9A441;
+    --caution-soft:#31280F;
+    --safe:        #5FB98C;
+
+    --code-bg:     #0E1214;
+    --code-ink:    #DFE5E4;
+    --code-dim:    #6C7A7E;
+
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+  }
+
+  /* ───────────────────────────── base ───────────────────────────── */
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+    margin: 0;
+    padding: 0 20px 96px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; }
+
+  /* ───────────────────────────── masthead ───────────────────────── */
+  .masthead {
+    padding: 56px 0 28px;
+    border-bottom: 2px solid var(--ink);
+    margin-bottom: 8px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .eyebrow .sep { color: var(--rule-strong); }
+  h1 {
+    font-family: var(--mono);
+    font-size: clamp(30px, 5.2vw, 50px);
+    font-weight: 600;
+    letter-spacing: -.02em;
+    line-height: 1.05;
+    text-wrap: balance;
+    margin: 0 0 16px;
+  }
+  .standfirst {
+    font-size: 17px;
+    color: var(--ink-soft);
+    max-width: 64ch;
+    margin: 0;
+  }
+
+  /* ───────────────────────────── layout ─────────────────────────── */
+  .cols { display: block; }
+  @media (min-width: 1000px) {
+    .cols { display: grid; grid-template-columns: 210px minmax(0,1fr); gap: 48px; align-items: start; }
+    .toc { position: sticky; top: 24px; }
+  }
+
+  .toc { padding: 28px 0; }
+  .toc-title {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin: 0 0 12px;
+  }
+  .toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .toc a {
+    display: flex;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    text-decoration: none;
+    padding: 4px 8px 4px 0;
+    border-left: 2px solid transparent;
+    padding-left: 10px;
+  }
+  .toc a:hover, .toc a:focus-visible { color: var(--accent); border-left-color: var(--accent); }
+  .toc a .n { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+
+  main { padding-top: 28px; min-width: 0; }
+
+  /* ───────────────────────────── sections ───────────────────────── */
+  section, details.collapsible { margin-bottom: 60px; scroll-margin-top: 20px; }
+  .sec-head {
+    display: flex;
+    gap: 16px;
+    align-items: baseline;
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 10px;
+    margin-bottom: 24px;
+  }
+  summary.sec-head {
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+  summary.sec-head::-webkit-details-marker { display: none; }
+  summary.sec-head::marker { content: ""; }
+  summary.sec-head .chev {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink-faint);
+    transition: transform .15s ease;
+  }
+  details.collapsible[open] > summary.sec-head .chev { transform: rotate(90deg); }
+  details.collapsible:not([open]) > summary.sec-head { margin-bottom: 0; padding-bottom: 10px; }
+  details.collapsible:not([open]) > summary.sec-head:hover .chev,
+  details.collapsible:not([open]) > summary.sec-head:hover h2 { color: var(--accent); }
+  details.collapsible > summary.sec-head:hover { border-bottom-color: var(--rule-strong); }
+  .sec-n {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    letter-spacing: .1em;
+    font-variant-numeric: tabular-nums;
+    padding-top: 4px;
+  }
+  h2 {
+    font-family: var(--mono);
+    font-size: clamp(20px, 2.6vw, 26px);
+    font-weight: 600;
+    letter-spacing: -.015em;
+    margin: 0;
+    text-wrap: balance;
+  }
+  h3 {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0;
+    margin: 34px 0 12px;
+    color: var(--ink);
+  }
+  h3::before { content: "▸ "; color: var(--accent); }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  a { color: var(--accent); }
+
+  ul.plain, ol.steps { max-width: 68ch; padding-left: 20px; margin: 0 0 16px; }
+  ul.plain li, ol.steps li { margin-bottom: 8px; }
+
+  code:not(pre code) {
+    font-family: var(--mono);
+    font-size: .875em;
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+
+  /* ───────────────────── command blocks ─────────────────────────
+     Every block is labelled with the machine you type it on. That
+     is the single most common way a runbook goes wrong.          */
+  .cmd { margin: 0 0 20px; border-radius: 7px; overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--rule); }
+  .cmd-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 12px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--rule);
+  }
+  .cmd-bar .where { font-weight: 700; }
+  .cmd-bar .what { color: var(--ink-soft); letter-spacing: .04em; text-transform: none; font-size: 11.5px; }
+  .cmd[data-on="jetson"] .cmd-bar { background: var(--jetson-soft); color: var(--jetson); }
+  .cmd[data-on="ground"] .cmd-bar { background: var(--ground-soft); color: var(--ground-stn); }
+  .cmd[data-on="rov"]    .cmd-bar { background: var(--rov-soft);    color: var(--rov); }
+
+  pre {
+    margin: 0;
+    background: var(--code-bg);
+    color: var(--code-ink);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.7;
+    padding: 14px 16px;
+    overflow-x: auto;
+  }
+  pre .c { color: var(--code-dim); }
+  pre .p { color: #6FB3C4; }
+
+  /* ───────────────────────── callouts ───────────────────────────── */
+  .note {
+    border-left: 3px solid var(--rule-strong);
+    background: var(--surface);
+    padding: 12px 16px;
+    margin: 0 0 20px;
+    max-width: 72ch;
+    border-radius: 0 5px 5px 0;
+  }
+  .note p:last-child { margin-bottom: 0; }
+  .note .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    display: block;
+    margin-bottom: 5px;
+    color: var(--ink-faint);
+  }
+  .note.danger  { border-left-color: var(--danger);  background: var(--danger-soft); }
+  .note.danger .tag { color: var(--danger); }
+  .note.caution { border-left-color: var(--caution); background: var(--caution-soft); }
+  .note.caution .tag { color: var(--caution); }
+
+  /* ───────────────────────── quick card ─────────────────────────── */
+  .quick {
+    background: var(--surface);
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    padding: 22px 24px;
+    margin: 0 0 12px;
+    box-shadow: var(--shadow);
+  }
+  .quick h2 { font-size: 17px; margin: 0 0 4px; }
+  .quick .sub { font-size: 13.5px; color: var(--ink-soft); margin: 0 0 18px; }
+  .quick .cmd:last-child { margin-bottom: 0; }
+
+  /* ───────────────────────── tables ─────────────────────────────── */
+  .tw { overflow-x: auto; margin: 0 0 20px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  thead th {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  td code { white-space: nowrap; }
+  .mono-col { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+
+  /* ───────────────────────── state chips ────────────────────────── */
+  .chip {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .06em;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  .chip.hold { background: var(--caution-soft); color: var(--caution); border-color: var(--caution); }
+  .chip.go   { background: var(--rov-soft);     color: var(--rov);     border-color: var(--rov); }
+  .chip.stop { background: var(--danger-soft);  color: var(--danger);  border-color: var(--danger); }
+  .chip.man  { background: var(--ground-soft);  color: var(--ground-stn); border-color: var(--ground-stn); }
+
+  /* ───────────────────────── checklist ──────────────────────────── */
+  .check { list-style: none; padding: 0; margin: 0 0 20px; max-width: 72ch; display: flex; flex-direction: column; gap: 0; }
+  .check li {
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--rule);
+    align-items: start;
+  }
+  .check li:last-child { border-bottom: none; }
+  .check .box {
+    width: 15px; height: 15px;
+    border: 1.5px solid var(--rule-strong);
+    border-radius: 2px;
+    margin-top: 4px;
+  }
+
+  /* ───────────────────────── diagram ────────────────────────────── */
+  figure { margin: 0 0 22px; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 12.5px; color: var(--ink-faint); margin-top: 8px; font-family: var(--mono); }
+
+  /* diagram — styled through CSS so every colour comes from the token set */
+  .dg { font-family: var(--mono); }
+  .dg .box { stroke-width: 1.5; }
+  .dg .box.b-gnd { fill: var(--ground-soft); stroke: var(--ground-stn); }
+  .dg .box.b-jet { fill: var(--jetson-soft); stroke: var(--jetson); }
+  .dg .box.b-rov { fill: var(--rov-soft);    stroke: var(--rov); }
+  .dg .hdr { font-size: 10px; letter-spacing: .14em; }
+  .dg .hdr.h-gnd { fill: var(--ground-stn); }
+  .dg .hdr.h-jet { fill: var(--jetson); }
+  .dg .hdr.h-rov { fill: var(--rov); }
+  .dg .name { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .dg .item { font-size: 11.5px; fill: var(--ink-soft); }
+  .dg .foot { font-size: 10.5px; fill: var(--ink-faint); }
+  .dg .wire { fill: none; stroke-width: 1.4; }
+  .dg .wire.w-gnd { stroke: var(--ground-stn); color: var(--ground-stn); }
+  .dg .wire.w-jet { stroke: var(--jetson);     color: var(--jetson); }
+  .dg .wire.w-rov { stroke: var(--rov);        color: var(--rov); stroke-dasharray: 5 3; }
+  .dg .lbl { font-size: 10px; letter-spacing: .02em; }
+  .dg .lbl.l-gnd { fill: var(--ground-stn); }
+  .dg .lbl.l-jet { fill: var(--jetson); }
+  .dg .lbl.l-rov { fill: var(--rov); }
+
+  .colophon {
+    border-top: 1px solid var(--rule);
+    margin-top: 56px;
+    padding-top: 18px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-faint);
+    max-width: 72ch;
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">
+      <span>HUMA AUV</span><span class="sep">/</span>
+      <span>AUV_2026_Main</span><span class="sep">/</span>
+      <span>Line Follower &amp; Ground Station</span>
+    </p>
+    <h1>AUV 2026 Field Manual</h1>
+    <p class="standfirst">
+      Everything needed to take the vehicle from a cold laptop to a line-following
+      run with the pilot able to seize control at any moment. Read section&nbsp;1 once;
+      after that the dive starts at section&nbsp;3.
+    </p>
+  </header>
+
+  <div class="cols">
+
+    <nav class="toc" aria-label="Contents">
+      <p class="toc-title">Contents</p>
+      <ol>
+        <li><a href="#quick"><span class="n">—</span><span>Quick card</span></a></li>
+        <li><a href="#layout"><span class="n">01</span><span>What runs where</span></a></li>
+        <li><a href="#setup"><span class="n">02</span><span>One-time setup</span></a></li>
+        <li><a href="#predive"><span class="n">03</span><span>Pre-dive checks</span></a></li>
+        <li><a href="#start"><span class="n">04</span><span>Starting up</span></a></li>
+        <li><a href="#fly"><span class="n">05</span><span>Flying the run</span></a></li>
+        <li><a href="#release"><span class="n">06</span><span>Mini-ROV release</span></a></li>
+        <li><a href="#shutdown"><span class="n">07</span><span>Shutdown</span></a></li>
+        <li><a href="#tuning"><span class="n">08</span><span>Tuning</span></a></li>
+        <li><a href="#trouble"><span class="n">09</span><span>Troubleshooting</span></a></li>
+        <li><a href="#ref"><span class="n">10</span><span>Reference</span></a></li>
+      </ol>
+    </nav>
+
+    <main>
+
+      <!-- ══════════════════ QUICK CARD ══════════════════ -->
+      <section id="quick">
+        <div class="quick">
+          <h2>Quick card</h2>
+          <p class="sub">The three commands for a normal day, in order. Everything else in this manual explains one of them.</p>
+
+          <div class="cmd" data-on="jetson">
+            <div class="cmd-bar"><span class="where">Jetson</span><span class="what">once per boot, as root</span></div>
+<pre>sudo ./scripts/setup_jetson_network.sh</pre>
+          </div>
+
+          <div class="cmd" data-on="jetson">
+            <div class="cmd-bar"><span class="where">Jetson</span><span class="what">inside the docker container</span></div>
+<pre>ros2 launch auv_core auv_master_launch.py gcs_ip:=<span class="p">192.168.1.50</span></pre>
+          </div>
+
+          <div class="cmd" data-on="ground">
+            <div class="cmd-bar"><span class="where">Ground laptop</span><span class="what">no ROS needed</span></div>
+<pre>./gcs/run_gcs.sh <span class="p">192.168.1.10</span></pre>
+          </div>
+        </div>
+        <p style="font-size:13.5px;color:var(--ink-faint);font-family:var(--mono);margin-top:14px">
+          Replace the two addresses with your real ones — see <a href="#setup">§2.2</a>.
+          Everything below is reference: click a section to open it.
+        </p>
+      </section>
+
+      <!-- ══════════════════ 01 LAYOUT ══════════════════ -->
+      <details id="layout" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">01</span><h2>What runs where</h2><span class="chev">›</span></summary>
+
+        <p>
+          Three computers, two physical links. The ground laptop reaches the Jetson over the
+          surface tether; the Pi is wired directly into the Jetson, since it rides along inside
+          the mini-ROV until you drop it and has no cable of its own to the surface. The Jetson
+          sits in the middle of both links, which matters for how the mini-ROV's video reaches you
+          — see below.
+        </p>
+
+        <figure>
+          <svg class="dg" viewBox="0 0 940 340" xmlns="http://www.w3.org/2000/svg" role="img"
+               aria-label="The ground laptop sends control to the Jetson on UDP 9000 and receives telemetry on 9001 and AUV video on 5600. The Jetson talks to the Pi Zero over ROS 2 DDS, since the Pi is wired directly to the Jetson. The Pi's video on port 5000 is forwarded by the Jetson's network stack to the laptop without being decoded, re-encoded, or touched by the Jetson's ROS graph.">
+            <defs>
+              <marker id="ah" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+                <path d="M0,1 L8,4.5 L0,8 z" fill="currentColor" stroke="none"/>
+              </marker>
+            </defs>
+
+            <!-- ── ground laptop ── -->
+            <rect class="box b-gnd" x="8" y="54" width="196" height="164" rx="7"/>
+            <text class="hdr h-gnd" x="26" y="80">GROUND LAPTOP</text>
+            <text class="name"      x="26" y="106">GCS (PyQt5)</text>
+            <text class="item"      x="26" y="130">2 video panes</text>
+            <text class="item"      x="26" y="150">telemetry panel</text>
+            <text class="item"      x="26" y="170">8BitDo + keyboard</text>
+            <text class="foot"      x="26" y="196">no ROS installed</text>
+
+            <!-- ── jetson ── -->
+            <rect class="box b-jet" x="366" y="20" width="208" height="232" rx="7"/>
+            <text class="hdr h-jet" x="384" y="46">JETSON — AUV</text>
+            <text class="name"      x="384" y="72">comms_bridge</text>
+            <text class="item"      x="384" y="96">line follower mission</text>
+            <text class="item"      x="384" y="116">cmd_mux</text>
+            <text class="item"      x="384" y="136">waypoint tracker</text>
+            <text class="item"      x="384" y="156">thruster allocator</text>
+            <text class="item"      x="384" y="176">hw_bridge → STM32</text>
+            <text class="item"      x="384" y="196">RealSense: IMU + video</text>
+            <text class="foot"      x="384" y="222">docker · ROS 2 Humble</text>
+
+            <!-- ── pi zero ── -->
+            <rect class="box b-rov" x="736" y="54" width="196" height="164" rx="7"/>
+            <text class="hdr h-rov" x="754" y="80">PI ZERO — MINI-ROV</text>
+            <text class="name"      x="754" y="106">mini_rov stack</text>
+            <text class="item"      x="754" y="130">PID + allocator</text>
+            <text class="item"      x="754" y="150">STM32 bridge</text>
+            <text class="item"      x="754" y="170">camera streamer</text>
+            <text class="foot"      x="754" y="196">systemd · auto-starts</text>
+
+            <!-- ── laptop → jetson : control ── -->
+            <line class="wire w-gnd" x1="206" y1="98" x2="360" y2="98" marker-end="url(#ah)"/>
+            <text class="lbl l-gnd"  x="283" y="90" text-anchor="middle">control 50 Hz · 9000</text>
+
+            <!-- ── jetson → laptop : telemetry, video ── -->
+            <line class="wire w-jet" x1="362" y1="140" x2="208" y2="140" marker-end="url(#ah)"/>
+            <text class="lbl l-jet"  x="285" y="132" text-anchor="middle">telemetry 20 Hz · 9001</text>
+
+            <line class="wire w-jet" x1="362" y1="182" x2="208" y2="182" marker-end="url(#ah)"/>
+            <text class="lbl l-jet"  x="285" y="174" text-anchor="middle">AUV video · 5600</text>
+
+            <!-- ── jetson ↔ pi : DDS ── -->
+            <line class="wire w-jet" x1="576" y1="126" x2="730" y2="126" marker-end="url(#ah)"/>
+            <line class="wire w-jet" x1="730" y1="150" x2="576" y2="150" marker-end="url(#ah)"/>
+            <text class="lbl l-jet"  x="653" y="118" text-anchor="middle">ROS 2 DDS</text>
+            <text class="lbl l-jet"  x="653" y="172" text-anchor="middle">cmd_vel · status</text>
+
+            <!-- ── pi → laptop : video, routed clear of both boxes ── -->
+            <path class="wire w-rov" d="M 834 220 L 834 296 L 106 296 L 106 224" marker-end="url(#ah)"/>
+            <text class="lbl l-rov"  x="470" y="288" text-anchor="middle">mini-ROV video · 5000 — forwarded by the Jetson's network stack, never decoded or re-encoded</text>
+          </svg>
+          <figcaption>Video never touches DDS — it is raw RTP, so a camera hiccup cannot slow the control loop.</figcaption>
+        </figure>
+
+        <p>
+          The Pi is wired directly into the Jetson — it has no separate link to the surface — so
+          its video physically passes through the Jetson. What it skips is the Jetson's
+          <em>application</em> layer: the kernel forwards the packets at the network level, and
+          they are never decoded, never re-encoded, and never touch ROS 2 or DDS. That is what
+          keeps both feeds low-latency.
+        </p>
+      </details>
+
+      <!-- ══════════════════ 02 SETUP ══════════════════ -->
+      <details id="setup" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">02</span><h2>One-time setup</h2><span class="chev">›</span></summary>
+        <p>Do this once per machine. Skip to §3 on a normal day.</p>
+
+        <h3>2.1 &nbsp;Build the workspace</h3>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">host shell — start the container</span></div>
+<pre>docker compose -f docker/docker-compose.yml up -d
+docker exec -it auv_dev_container bash</pre>
+        </div>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">inside the container</span></div>
+<pre>source /opt/ros/humble/setup.bash
+cd /workspace/ros2_ws
+colcon build
+source install/setup.bash</pre>
+        </div>
+        <p>
+          Four packages must appear: <code>auv_core</code>, <code>auv_comms</code>,
+          <code>auv_hw_bridge</code>, <code>realsense_imu</code>. Confirm with
+          <code>ros2 pkg executables auv_comms</code> — it should print
+          <code>comms_bridge_node</code>.
+        </p>
+
+        <h3>2.2 &nbsp;Set the addresses</h3>
+        <p>Four files carry an IP. They must agree, or you get video with no telemetry, or the reverse.</p>
+        <div class="tw">
+          <table>
+            <thead><tr><th>File</th><th>Key</th><th>Set it to</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">gcs/config/gcs.yaml</td><td class="mono-col">link.jetson_ip</td><td>the Jetson</td></tr>
+              <tr><td class="mono-col">auv_core/config/auv_system.yaml</td><td class="mono-col">comms_bridge.gcs_ip</td><td>the laptop</td></tr>
+              <tr><td class="mono-col">mini_rov_bringup/config/mini_rov.yaml</td><td class="mono-col">camera_streamer.host</td><td>the laptop</td></tr>
+              <tr><td class="mono-col">mini_rov_bringup/config/cyclonedds.xml</td><td class="mono-col">&lt;Peers&gt;</td><td>Jetson + Pi</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Then bring the tether up. The script assigns the address, enables forwarding so the ROV video reaches the laptop, and raises the UDP buffers:</p>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">host shell, as root</span></div>
+<pre>sudo ./scripts/setup_jetson_network.sh
+<span class="c"># override any of these if your setup differs:</span>
+<span class="c"># ETH_INTERFACE=enP8p1s0 GCS_IP=10.0.0.5 sudo -E ./scripts/setup_jetson_network.sh</span></pre>
+        </div>
+
+        <h3>2.3 &nbsp;Install the ground station</h3>
+        <div class="cmd" data-on="ground">
+          <div class="cmd-bar"><span class="where">Ground laptop</span></div>
+<pre>pip3 install -r gcs/requirements.txt --break-system-packages
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good \
+                 gstreamer1.0-plugins-bad gstreamer1.0-libav</pre>
+        </div>
+        <p style="font-size:14px;color:var(--ink-soft)">
+          <code>--break-system-packages</code> is needed on recent Debian/Ubuntu, which otherwise
+          refuses to install into the system Python. Use a virtualenv instead if you would rather
+          keep it isolated.
+        </p>
+
+        <h3>2.4 &nbsp;Map the 8BitDo</h3>
+        <div class="note caution">
+          <span class="tag">Do this before the vehicle is in the water</span>
+          <p>
+            The axis and button numbers shipped in <code>gcs.yaml</code> are for XInput mode and
+            have <strong>not</strong> been checked against your pad. A wrong sign here means a stick
+            that drives the vehicle the opposite way to the one you pushed.
+          </p>
+        </div>
+        <div class="cmd" data-on="ground">
+          <div class="cmd-bar"><span class="where">Ground laptop</span><span class="what">from the gcs/ directory</span></div>
+<pre>python3 -m auv_gcs.joystick</pre>
+        </div>
+        <p>
+          Move one stick at a time and note the index and sign it prints. Write those into
+          <code>gcs/config/gcs.yaml</code> under <code>joystick.axes</code>. Never edit
+          <code>joystick.py</code> — the mapping lives in the YAML precisely so it can be fixed at
+          the poolside without a rebuild.
+        </p>
+        <p>
+          The on-screen buttons print the pad control that triggers them, e.g.
+          <code>SWITCH TO MANUAL&nbsp;&nbsp;[X]</code>. Those badges come from
+          <code>joystick.labels</code> in the same file and are purely cosmetic — set them to
+          whatever is physically printed on your pad (<code>L1</code>/<code>R1</code> vs
+          <code>LB</code>/<code>RB</code>, or A/B swapped on a Switch-layout pad) so the UI agrees
+          with the hardware. A label left blank simply shows no badge, which is better than one
+          that lies.
+        </p>
+
+        <h3>2.5 &nbsp;Enable the mini-ROV services</h3>
+        <div class="cmd" data-on="rov">
+          <div class="cmd-bar"><span class="where">Pi Zero</span><span class="what">over SSH, once ever</span></div>
+<pre>sudo ./mini_rov/scripts/install_services.sh</pre>
+        </div>
+        <p>
+          After this the ROV stack starts at boot and the Jetson can restart it remotely, so you
+          never SSH into the Pi again.
+        </p>
+      </details>
+
+      <!-- ══════════════════ 03 PRE-DIVE ══════════════════ -->
+      <details id="predive" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">03</span><h2>Pre-dive checks</h2><span class="chev">›</span></summary>
+        <p>Dry, on the bench, before anything gets wet.</p>
+
+        <ul class="check">
+          <li><span class="box"></span><div><strong>Tether seated</strong> at both ends. <code>ping</code> the Jetson from the laptop and the Pi from the Jetson — the setup script does both and prints the result.</div></li>
+          <li><span class="box"></span><div><strong>Vehicle still.</strong> The RealSense averages its gyro bias over the first two seconds of the launch. If it is moving during that window, the heading will drift all run.</div></li>
+          <li><span class="box"></span><div><strong>Propellers clear.</strong> The mission starts autonomously and arms itself the moment odometry arrives.</div></li>
+          <li><span class="box"></span><div><strong>Dry run first:</strong> <code>use_mock:=true</code> (below) and confirm every node comes up before connecting the STM32.</div></li>
+          <li><span class="box"></span><div><strong>GCS reachable</strong> — the link indicator reads ONLINE and the e-stop button responds.</div></li>
+        </ul>
+
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">dry run — no hardware touched</span></div>
+<pre>ros2 launch auv_core auv_master_launch.py \
+  use_mock:=<span class="p">true</span> enable_video:=<span class="p">false</span> start_mini_rov:=<span class="p">false</span></pre>
+        </div>
+      </details>
+
+      <!-- ══════════════════ 04 START ══════════════════ -->
+      <details id="start" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">04</span><h2>Starting up</h2><span class="chev">›</span></summary>
+
+        <h3>4.1 &nbsp;The vehicle</h3>
+        <p>One command, one terminal. It brings up the hardware bridge, state estimator, RealSense, waypoint tracker, command mux, thruster allocator, the line follower mission, the comms bridge and the release node — then activates the ROV stack on the Pi.</p>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">inside the container</span></div>
+<pre>ros2 launch auv_core auv_master_launch.py gcs_ip:=<span class="p">192.168.1.50</span></pre>
+        </div>
+
+        <div class="tw">
+          <table>
+            <thead><tr><th>Argument</th><th>Default</th><th>Use it when</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">gcs_ip</td><td class="mono-col">192.168.1.50</td><td>always — telemetry and AUV video go here</td></tr>
+              <tr><td class="mono-col">use_mock</td><td class="mono-col">false</td><td><code>true</code> to simulate the STM32</td></tr>
+              <tr><td class="mono-col">enable_video</td><td class="mono-col">true</td><td><code>false</code> for IMU only, no stream</td></tr>
+              <tr><td class="mono-col">mission</td><td class="mono-col">line</td><td><code>timed</code> for the old YAML planner, <code>none</code> for manual only</td></tr>
+              <tr><td class="mono-col">start_mini_rov</td><td class="mono-col">true</td><td><code>false</code> to fly the AUV alone</td></tr>
+              <tr><td class="mono-col">mini_rov_local</td><td class="mono-col">false</td><td><code>true</code> to run the ROV stack on the Jetson (bench only)</td></tr>
+              <tr><td class="mono-col">serial_port</td><td class="mono-col">/dev/ttyACM0</td><td>the STM32 enumerated elsewhere</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4.2 &nbsp;The ground station</h3>
+        <div class="cmd" data-on="ground">
+          <div class="cmd-bar"><span class="where">Ground laptop</span></div>
+<pre>./gcs/run_gcs.sh <span class="p">192.168.1.10</span></pre>
+        </div>
+        <p>
+          The window opens with both video panes, the telemetry panel and the controls.
+          <strong>LINK</strong> turns green within a second of the Jetson coming up. If the panes
+          stay black but LINK is green, the problem is video routing, not the link — see §9.
+        </p>
+
+        <div class="note">
+          <span class="tag">Order does not matter</span>
+          <p>
+            The GCS and the vehicle find each other whenever both are up. You can start the GCS
+            first, restart it mid-run, or reconnect after a tether pull — the link recovers on its
+            own and the vehicle holds a safe state while it is gone.
+          </p>
+        </div>
+      </details>
+
+      <!-- ══════════════════ 05 FLY ══════════════════ -->
+      <details id="fly" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">05</span><h2>Flying the run</h2><span class="chev">›</span></summary>
+
+        <h3>5.1 &nbsp;What the mission does on its own</h3>
+        <p>
+          It starts in <span class="chip hold">SEARCHING_LINE</span> and hovers until the line
+          detection node reports something. From there it follows the line by executing
+          <strong>one movement at a time</strong> — a turn drives forward thrust to exactly zero
+          and holds until the heading settles before accepting the next command. The vehicle never
+          turns and translates together.
+        </p>
+
+        <div class="tw">
+          <table>
+            <thead><tr><th>State</th><th>What the vehicle is doing</th><th>Leaves when</th></tr></thead>
+            <tbody>
+              <tr><td><span class="chip hold">SEARCHING_LINE</span></td><td>Hovering, holding heading</td><td>a command arrives</td></tr>
+              <tr><td><span class="chip">FOLLOWING_LINE</span></td><td>Deciding — momentary</td><td>immediately, into a move</td></tr>
+              <tr><td><span class="chip go">GO_STRAIGHT</span></td><td>Cruising on a locked heading</td><td><code>straight_min_hold_sec</code></td></tr>
+              <tr><td><span class="chip go">TURN_LEFT</span> <span class="chip go">TURN_RIGHT</span></td><td>Rotating, <strong>zero</strong> forward thrust</td><td>heading settles, or timeout</td></tr>
+              <tr><td><span class="chip hold">PIPE_DETECTED</span></td><td>Holding station at the pipe</td><td>you release the ROV</td></tr>
+              <tr><td><span class="chip stop">STOP</span></td><td>Zero thrust, still holding attitude</td><td>manual, or <code>/mission/resume</code></td></tr>
+              <tr><td><span class="chip man">MANUAL_OVERRIDE</span></td><td>Nothing — you have the vehicle</td><td>you hand it back</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note caution">
+          <span class="tag">The line detector does not exist yet</span>
+          <p>
+            Until it is written the vehicle will sit in <span class="chip hold">SEARCHING_LINE</span>
+            and hover. That is correct behaviour, not a fault. You can drive the whole state machine
+            by hand to rehearse — see §9.1.
+          </p>
+        </div>
+
+        <h3>5.2 &nbsp;If the line is lost</h3>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Silence</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">&lt; 2 s</td><td>Nothing — keeps going</td></tr>
+              <tr><td class="mono-col">≥ 2 s</td><td>Stops, hovers, drops to <span class="chip hold">SEARCHING_LINE</span></td></tr>
+              <tr><td class="mono-col">≥ 15 s</td><td>Gives up: <span class="chip stop">STOP</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The watchdog is deliberately <em>not</em> enforced during a turn — the camera routinely
+          loses the line because the vehicle is rotating, and aborting every turn would be worse
+          than useless. Turns are bounded by their own timeout instead.
+        </p>
+
+        <h3>5.3 &nbsp;Taking control</h3>
+        <p>
+          Press <strong>X</strong> on the pad, or the mode button in the window. The switch is
+          instant. The mission stops commanding entirely and hands you the vehicle; press again to
+          give it back, at which point it re-acquires the line from scratch rather than resuming a
+          half-finished turn.
+        </p>
+
+        <div class="note">
+          <span class="tag">Two things stay true while you fly</span>
+          <p>
+            <strong>Roll and pitch stabilisation never switches off.</strong> Your stick input is
+            summed with the stabiliser, so you are never handed a bare vehicle.
+            <strong>The dead-man (L1) gates your authority</strong> — let go and your input drops to
+            zero instantly, without waiting for a mode change to make the round trip.
+          </p>
+        </div>
+
+        <h3>5.4 &nbsp;Controls</h3>
+
+        <div class="note">
+          <span class="tag">Reading the badges on screen</span>
+          <p>
+            Both devices are live at once, and they overlap in meaning — pad <strong>X</strong>
+            toggles AUTO/MANUAL while keyboard <strong>x</strong> is the mini-ROV's emergency stop;
+            pad <strong>A</strong> arms the AUV while keyboard <strong>a</strong> yaws the ROV. So
+            every on-screen button names its device: <code>[PAD X]</code> means the controller,
+            an unprefixed <code>[F5]</code> or <code>[Space]</code> means the keyboard. The prefix
+            is <code>joystick.pad_prefix</code> in <code>gcs.yaml</code>.
+          </p>
+        </div>
+
+        <p><strong>8BitDo — the main AUV.</strong> Indices come from <code>gcs.yaml</code>; confirm yours per §2.4.</p>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Input</th><th>Does</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">Left stick</td><td>Surge (forward/back) and sway (strafe)</td></tr>
+              <tr><td class="mono-col">Right stick</td><td>Heave (up/down) and yaw (turn)</td></tr>
+              <tr><td class="mono-col">L1 — hold</td><td><strong>Dead-man.</strong> Manual authority exists only while held</td></tr>
+              <tr><td class="mono-col">R1</td><td>Boost — multiplies every axis by <code>boost_gain</code></td></tr>
+              <tr><td class="mono-col">A / B</td><td>Arm / disarm</td></tr>
+              <tr><td class="mono-col">X</td><td>Toggle AUTO ↔ MANUAL</td></tr>
+              <tr><td class="mono-col">START</td><td>Release the mini-ROV — asks you to confirm</td></tr>
+              <tr><td class="mono-col">SELECT</td><td>Clear the e-stop latch</td></tr>
+              <tr><td class="mono-col">R1 + B</td><td><strong>Emergency stop.</strong> Also the red button, also <code>Space</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>Keyboard — the mini-ROV.</strong> Identical to the ROV's own bench teleop, so the muscle memory carries over. <strong>There is no sway key</strong> — see the note below the table.</p>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Keys</th><th>Does</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">w / s</td><td>Surge forward / back</td></tr>
+              <tr><td class="mono-col">a / d</td><td>Yaw left / right</td></tr>
+              <tr><td class="mono-col">i / k</td><td>Heave up / down</td></tr>
+              <tr><td class="mono-col">space</td><td>Zero every axis</td></tr>
+              <tr><td class="mono-col">r / f</td><td>Arm / disarm the ROV</td></tr>
+              <tr><td class="mono-col">x</td><td>ROV emergency stop</td></tr>
+              <tr><td class="mono-col">- / =</td><td>Decrease / increase gain</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>Keyboard — the window itself.</strong> Function keys, so they can never collide
+        with the mini-ROV letter keys above.</p>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Key</th><th>Does</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">F5</td><td>Refresh the window — repaint and restart both video receivers</td></tr>
+              <tr><td class="mono-col">F1</td><td>Open this manual</td></tr>
+              <tr><td class="mono-col">Space</td><td>Emergency stop</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note caution">
+          <span class="tag">The mini-ROV cannot strafe</span>
+          <p>
+            Its four thrusters are two horizontal (surge + yaw) and two vertical
+            (heave + roll), so nothing pushes it sideways — the <code>Fy</code> row of its
+            allocation matrix is all zeros and any sway demand is silently discarded. The GCS
+            therefore offers no sway key at all, rather than a control that looks live and does
+            nothing. Pitch is unreachable for the same reason; <code>j</code> and <code>l</code>
+            are left free for it if a thruster is ever fitted.
+          </p>
+        </div>
+
+        <div class="note">
+          <span class="tag">Both at once</span>
+          <p>
+            The pad and the keyboard travel in the same packet as separate fields, so one person can
+            hold the AUV steady on the sticks while another flies the ROV on the keys. Clicking away
+            from the window releases every held key — a thruster is never left latched.
+          </p>
+        </div>
+      </details>
+
+      <!-- ══════════════════ 06 RELEASE ══════════════════ -->
+      <details id="release" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">06</span><h2>Mini-ROV release</h2><span class="chev">›</span></summary>
+
+        <div class="note danger">
+          <span class="tag">One-way, physical</span>
+          <p>The solenoid drops the ROV. There is no un-drop. The button is deliberately hard to hit by accident.</p>
+        </div>
+
+        <ol class="steps">
+          <li>Wait for the mission to reach <span class="chip hold">PIPE_DETECTED</span>. Until then the button is greyed out and reads <em>awaiting PIPE_DETECTED</em>.</li>
+          <li>The button turns amber and reads <strong>RELEASE MINI ROV ▸ READY</strong>.</li>
+          <li>Click it (or press START). Confirm the dialog.</li>
+          <li>The solenoid energises for <code>hold_duration_sec</code>, then retracts on its own.</li>
+          <li>The vehicle holds station for <code>post_release_hold_sec</code>, then resumes the line — or stops, if <code>resume_after_release</code> is off.</li>
+          <li>Fly the ROV out on the keyboard. The AUV keeps stabilising itself on the pad.</li>
+        </ol>
+
+        <p>To watch the solenoid fire from a terminal:</p>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span></div>
+<pre>ros2 topic echo /control/solenoid</pre>
+        </div>
+      </details>
+
+      <!-- ══════════════════ 07 SHUTDOWN ══════════════════ -->
+      <details id="shutdown" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">07</span><h2>Shutdown</h2><span class="chev">›</span></summary>
+        <ol class="steps">
+          <li><strong>Disarm</strong> from the GCS (B on the pad) and confirm ARM reads DISARMED.</li>
+          <li><strong>Close the GCS window.</strong> It stops both video receivers and the link cleanly.</li>
+          <li><strong>Ctrl-C the launch</strong> on the Jetson. Every node shuts down together; the RealSense pipeline and the encoder are stopped explicitly.</li>
+          <li><strong>Stop the ROV stack</strong> if you want the Pi quiet:</li>
+        </ol>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">no SSH needed</span></div>
+<pre>ros2 service call /mini_rov/agent/activate std_srvs/srv/SetBool <span class="p">'{data: false}'</span></pre>
+        </div>
+        <p>Pulling power without disarming is safe — the STM32 has its own failsafe and neutralises the ESCs when commands stop.</p>
+      </details>
+
+      <!-- ══════════════════ 08 TUNING ══════════════════ -->
+      <details id="tuning" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">08</span><h2>Tuning</h2><span class="chev">›</span></summary>
+        <p>
+          Every speed, timeout and threshold is in one file:
+          <code>ros2_ws/src/auv_core/config/auv_system.yaml</code>. Nothing needs recompiling —
+          edit and relaunch. The camera keeps its own file,
+          <code>realsense_imu/config/imu_params.yaml</code>.
+        </p>
+
+        <div class="tw">
+          <table>
+            <thead><tr><th>Parameter</th><th>Default</th><th>Raise it if</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">forward_force</td><td class="mono-col">0.30</td><td>the vehicle crawls; lower it if it overshoots turns</td></tr>
+              <tr><td class="mono-col">turn_step_deg</td><td class="mono-col">30.0</td><td>corners are too gentle; lower for tighter, slower tracking</td></tr>
+              <tr><td class="mono-col">turn_settle_sec</td><td class="mono-col">1.0</td><td>turns finish while still swinging</td></tr>
+              <tr><td class="mono-col">line_timeout_sec</td><td class="mono-col">2.0</td><td>the failsafe trips on a detector that stutters</td></tr>
+              <tr><td class="mono-col">line_lost_abort_sec</td><td class="mono-col">15.0</td><td>you want longer to re-acquire before STOP</td></tr>
+              <tr><td class="mono-col">search_forward_force</td><td class="mono-col">0.0</td><td>you want it to creep forward while searching, not hover</td></tr>
+              <tr><td class="mono-col">max_manual_surge</td><td class="mono-col">25.0 N</td><td>manual feels sluggish</td></tr>
+              <tr><td class="mono-col">gcs_timeout_sec</td><td class="mono-col">0.5</td><td>the tether is marginal and manual keeps cutting out</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>To change something live, without relaunching:</p>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span></div>
+<pre>ros2 param set /line_follower_mission forward_force <span class="p">0.35</span></pre>
+        </div>
+
+        <div class="note caution">
+          <span class="tag">Two defaults worth a decision</span>
+          <p>
+            <code>stop_disarms</code> is <code>false</code>, so a STOP still holds attitude — set it
+            <code>true</code> if you want STOP to cut thrust dead. <code>video_encoder</code> must be
+            <code>nvv4l2h264enc</code> on the Jetson; the x264 and openh264 options are desktop
+            fallbacks that will eat CPU you need.
+          </p>
+        </div>
+      </details>
+
+      <!-- ══════════════════ 09 TROUBLE ══════════════════ -->
+      <details id="trouble" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">09</span><h2>Troubleshooting</h2><span class="chev">›</span></summary>
+
+        <h3>9.1 &nbsp;Rehearsing without a line detector</h3>
+        <p>Drive the state machine by hand — this is exactly what the detector will do:</p>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span><span class="what">second terminal in the container</span></div>
+<pre>ros2 topic pub -1 /perception/line_command std_msgs/msg/String <span class="p">"{data: 'GO_STRAIGHT'}"</span>
+ros2 topic pub -1 /perception/line_command std_msgs/msg/String <span class="p">"{data: 'TURN_LEFT'}"</span>
+ros2 topic pub -1 /perception/line_command std_msgs/msg/String <span class="p">"{data: 'PIPE_DETECTED'}"</span>
+
+<span class="c"># watch it move through the states</span>
+ros2 topic echo /mission/state
+
+<span class="c"># the no-compound-motion rule: must read 0.0 for the whole turn</span>
+ros2 topic echo /control/target_forward_force</pre>
+        </div>
+
+        <h3>9.2 &nbsp;When something is wrong</h3>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Symptom</th><th>Likely cause</th><th>Do this</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>LINK stays OFFLINE</td>
+                <td>Address mismatch, or the bridge is not up</td>
+                <td>Check <code>gcs_ip</code> on the Jetson matches the laptop, and <code>jetson_ip</code> in <code>gcs.yaml</code> matches the vehicle. Ports 9000/9001 both ways.</td>
+              </tr>
+              <tr>
+                <td>LINK green, video black</td>
+                <td>Routing or encoder</td>
+                <td>Test the feed alone with the receiver command in §10. If that works, the problem is the GCS sink — try <code>sink: ximagesink</code> in <code>gcs.yaml</code>.</td>
+              </tr>
+              <tr>
+                <td>ROV video black, AUV video fine</td>
+                <td>Jetson not forwarding</td>
+                <td>Re-run the network script; confirm <code>camera_streamer.host</code> on the Pi points at the <em>laptop</em>, not the Jetson.</td>
+              </tr>
+              <tr>
+                <td>Vehicle sits in SEARCHING_LINE</td>
+                <td>Nothing is publishing line commands</td>
+                <td>Expected until the detector exists. Verify with <code>ros2 topic hz /perception/line_command</code>.</td>
+              </tr>
+              <tr>
+                <td>Sticks do nothing in MANUAL</td>
+                <td>Dead-man not held, or mapping wrong</td>
+                <td>Hold LB. If still nothing, re-map per §2.4. Check <code>/control/active_source</code> — <code>MANUAL_STALE</code> means packets are not arriving.</td>
+              </tr>
+              <tr>
+                <td>Heading drifts all run</td>
+                <td>Gyro bias captured while moving</td>
+                <td>Relaunch with the vehicle held still for the first two seconds.</td>
+              </tr>
+              <tr>
+                <td>Camera fails to open</td>
+                <td>Another process holds the RealSense</td>
+                <td>Only one process may own it. Kill any stray <code>realsense_camera_node</code> or <code>realsense-viewer</code>.</td>
+              </tr>
+              <tr>
+                <td>Release button never enables</td>
+                <td>Not in PIPE_DETECTED</td>
+                <td>By design. Publish <code>PIPE_DETECTED</code> per §9.1 to test the mechanism dry.</td>
+              </tr>
+              <tr>
+                <td>Turns abort halfway</td>
+                <td>Yaw PID too weak to settle</td>
+                <td>Check the log for <code>Turn TIMEOUT</code>. Raise <code>pid_yaw_kp</code> or <code>turn_timeout_sec</code>.</td>
+              </tr>
+              <tr>
+                <td>ROV offline in the panel</td>
+                <td>Pi stack down or DDS not peered</td>
+                <td>Restart it: <code>ros2 service call /mini_rov/agent/restart std_srvs/srv/Trigger</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>9.3 &nbsp;Who currently owns the vehicle</h3>
+        <div class="cmd" data-on="jetson">
+          <div class="cmd-bar"><span class="where">Jetson</span></div>
+<pre>ros2 topic echo /control/active_source
+<span class="c"># AUTO | MANUAL | ESTOP | AUTO_STALE | MANUAL_STALE</span></pre>
+        </div>
+        <p>
+          Anything ending <code>_STALE</code> means the mux has stopped trusting its source and is
+          commanding zero — safe, but it tells you a publisher died.
+        </p>
+      </details>
+
+      <!-- ══════════════════ 10 REFERENCE ══════════════════ -->
+      <details id="ref" class="collapsible">
+        <summary class="sec-head"><span class="sec-n">10</span><h2>Reference</h2><span class="chev">›</span></summary>
+
+        <h3>10.1 &nbsp;Ports</h3>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Port</th><th>Direction</th><th>Carries</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">9000</td><td>GCS → Jetson</td><td>Control, 50 Hz</td></tr>
+              <tr><td class="mono-col">9001</td><td>Jetson → GCS</td><td>Telemetry, 20 Hz</td></tr>
+              <tr><td class="mono-col">5600</td><td>Jetson → GCS</td><td>AUV camera, H.264/RTP</td></tr>
+              <tr><td class="mono-col">5000</td><td>Pi → GCS</td><td>Mini-ROV camera, H.264/RTP</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>10.2 &nbsp;Topics worth watching</h3>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Topic</th><th>Tells you</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">/mission/state</td><td>Which state the machine is in</td></tr>
+              <tr><td class="mono-col">/control/active_source</td><td>Who owns the vehicle right now</td></tr>
+              <tr><td class="mono-col">/control/target_forward_force</td><td>Commanded cruise thrust — 0.0 through every turn</td></tr>
+              <tr><td class="mono-col">/control/wrench</td><td>Final force/torque going to the allocator</td></tr>
+              <tr><td class="mono-col">/perception/line_command</td><td>What the detector is saying</td></tr>
+              <tr><td class="mono-col">/sensor/imu/raw</td><td>RealSense IMU — check the rate with <code>topic hz</code></td></tr>
+              <tr><td class="mono-col">/mini_rov/status</td><td>ROV arming and link health</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>10.3 &nbsp;Test a video feed on its own</h3>
+        <div class="cmd" data-on="ground">
+          <div class="cmd-bar"><span class="where">Ground laptop</span><span class="what">5600 = AUV, 5000 = mini-ROV</span></div>
+<pre>gst-launch-1.0 -v udpsrc port=<span class="p">5600</span> \
+  ! application/x-rtp,encoding-name=H264,payload=96 \
+  ! rtph264depay ! h264parse ! avdec_h264 \
+  ! videoconvert ! autovideosink sync=false</pre>
+        </div>
+
+        <h3>10.4 &nbsp;The line detector's contract</h3>
+        <p>
+          When the detection node is written it must publish <code>std_msgs/String</code> on
+          <code>/perception/line_command</code>, carrying exactly one of:
+        </p>
+        <p style="font-family:var(--mono);font-size:13.5px;line-height:2.2">
+          <span class="chip go">GO_STRAIGHT</span>
+          <span class="chip go">TURN_LEFT</span>
+          <span class="chip go">TURN_RIGHT</span>
+          <span class="chip stop">STOP</span>
+          <span class="chip hold">LINE_LOST</span>
+          <span class="chip hold">PIPE_DETECTED</span>
+        </p>
+        <p>
+          Anything else is logged once and ignored — perception cannot invent a state. Publish at
+          least once a second or the failsafe will hover the vehicle. <code>LINE_LOST</code> does
+          not feed the watchdog, which is deliberate: a detector stuck shouting <code>LINE_LOST</code>
+          should still trip the failsafe.
+        </p>
+
+        <h3>10.5 &nbsp;Where things live</h3>
+        <div class="tw">
+          <table>
+            <thead><tr><th>Path</th><th>What</th></tr></thead>
+            <tbody>
+              <tr><td class="mono-col">auv_core/line_follower_mission_node.py</td><td>The state machine</td></tr>
+              <tr><td class="mono-col">auv_core/cmd_mux_node.py</td><td>Auto/manual arbitration</td></tr>
+              <tr><td class="mono-col">auv_core/config/auv_system.yaml</td><td>Every Jetson tunable</td></tr>
+              <tr><td class="mono-col">auv_core/launch/auv_master_launch.py</td><td>The single master launch</td></tr>
+              <tr><td class="mono-col">auv_comms/protocol.py</td><td>Wire format — shared by both ends</td></tr>
+              <tr><td class="mono-col">auv_comms/comms_bridge_node.py</td><td>Jetson side of the link</td></tr>
+              <tr><td class="mono-col">realsense_imu/realsense_camera_node.py</td><td>IMU + video, sole owner of the camera</td></tr>
+              <tr><td class="mono-col">gcs/auv_gcs/gcs_app.py</td><td>The ground station window</td></tr>
+              <tr><td class="mono-col">gcs/config/gcs.yaml</td><td>IPs, ports, joystick mapping</td></tr>
+              <tr><td class="mono-col">scripts/setup_jetson_network.sh</td><td>Tether addressing and forwarding</td></tr>
+              <tr><td class="mono-col">scripts/open_manual.sh</td><td>Reopens this manual — <code>--serve</code> to reach it over SSH</td></tr>
+              <tr><td class="mono-col">docs/manual.html</td><td>This page, self-contained and offline</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <p class="colophon">
+        Two things in this manual are written but never run against hardware: the 8BitDo mapping
+        (§2.4) and the line detector's contract (§10.4), because the pad was unavailable and the
+        detection node is not written yet. Everything else was executed end to end.
+      </p>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  (function () {
+    function openTarget() {
+      var id = decodeURIComponent(location.hash.slice(1));
+      if (!id) return;
+      var el = document.getElementById(id);
+      if (el && el.tagName === "DETAILS") {
+        el.open = true;
+        el.scrollIntoView({ block: "start" });
+      }
+    }
+    window.addEventListener("hashchange", openTarget);
+    openTarget();
+  })();
+</script>

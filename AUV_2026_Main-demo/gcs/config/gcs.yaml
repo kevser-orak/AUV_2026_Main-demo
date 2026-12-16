@@ -1,0 +1,97 @@
+# =============================================================================
+# Ground Control Station configuration
+# =============================================================================
+# Everything the ground laptop needs. Nothing here requires ROS.
+# Run:  ./gcs/run_gcs.sh          (or  python3 -m auv_gcs.gcs_app  from gcs/)
+# =============================================================================
+
+link:
+  # The Jetson's address on the tether. Must match the Jetson's static IP.
+  jetson_ip: "192.168.1.10"
+
+  # Ports must match comms_bridge's parameters in auv_system.yaml.
+  control_port: 9000        # GCS -> Jetson  (control, 50 Hz)
+  telemetry_port: 9001      # Jetson -> GCS  (telemetry, 20 Hz)
+
+  send_rate_hz: 50          # control packet rate; keep above the Jetson's
+                            # gcs_timeout_sec reciprocal by a wide margin
+  telemetry_timeout: 1.0    # s without telemetry before the link reads OFFLINE
+
+video:
+  # ximagesink embeds into the window on X11. It avoids the resize artifacts
+  # often caused by xvimagesink's hardware overlay.
+  sink: "ximagesink"
+  latency_ms: 50            # jitter buffer; raise if the tether is flaky,
+                            # lower for the tightest possible piloting feed
+
+  auv_port: 5600            # RealSense feed from the Jetson
+  minirov_port: 5000        # Pi camera feed from the Mini ROV
+
+  # true letterboxes to preserve the picture's proportions. The bars are also
+  # where resize artifacts show up worst — set false to fill the pane instead.
+  force_aspect_ratio: true
+
+joystick:
+  # ---------------------------------------------------------------------------
+  # 8BitDo mapping.
+  #
+  # These indices are for XInput mode (hold START+X when powering the pad on).
+  # Other modes enumerate differently — run
+  #     python3 -m auv_gcs.joystick
+  # to see live indices, then fix them here. Never edit joystick.py for this.
+  # ---------------------------------------------------------------------------
+  deadzone: 0.12            # stick travel ignored around centre
+  gain: 1.0                 # global scale on every axis
+
+  axes:
+    surge:                  # left stick, vertical   -> forward / back
+      index: 1
+      invert: true          # pushing the stick UP must mean forward
+    sway:                   # left stick, horizontal -> strafe
+      index: 0
+      invert: false
+    heave:                  # right stick, vertical  -> up / down
+      index: 4
+      invert: true
+    yaw:                    # right stick, horizontal -> turn
+      index: 3
+      invert: false
+
+  buttons:
+    arm: 0                  # A
+    disarm: 1               # B
+    toggle_mode: 2          # X  — AUTO <-> MANUAL, the instant override
+    recenter: 3             # Y
+    deadman: 4              # LB — manual authority ONLY while held
+    boost: 5                # RB — apply boost_gain to every axis
+    clear_estop: 6          # SELECT
+    release_minirov: 7      # START — asks for confirmation in the UI
+
+    # EMERGENCY STOP is the chord  boost + disarm  (R1 + B), so it cannot be
+    # triggered by a single fumbled press. The UI button and Space also work.
+
+  # Marks a badge as a PAD control rather than a keyboard key. The keyboard is
+  # live at the same time flying the Mini ROV, and the two overlap in meaning:
+  # pad X toggles AUTO/MANUAL but keyboard x is the ROV's EMERGENCY STOP, and
+  # pad A arms the AUV but keyboard a yaws the ROV. So buttons read
+  # "[PAD X]", never a bare "[X]". Set to "" to drop the prefix.
+  pad_prefix: "PAD"
+
+  # What the on-screen buttons print as their shortcut badge. Purely cosmetic —
+  # change these to match what is physically printed on your pad (L1/R1 vs
+  # LB/RB, or Switch-style A/B swapped) so the UI agrees with the hardware.
+  labels:
+    arm: "A"
+    disarm: "B"
+    toggle_mode: "X"
+    deadman: "L1"
+    boost: "R1"
+    clear_estop: "SELECT"
+    release_minirov: "START"
+    estop: "R1+B"
+
+minirov:
+  # Keyboard pilot for the Mini ROV. Same key map as the ROV's own
+  # keyboard_teleop.py: w/s surge, a/d yaw, j/l sway, i/k heave.
+  gain: 0.5                 # starting scale; adjust live with - and =
+  gain_step: 0.1

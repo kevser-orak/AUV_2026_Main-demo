@@ -1,0 +1,79 @@
+# =============================================================================
+# AUV Mission Configuration — TEKNOFEST İleri Kategori Görevi
+# =============================================================================
+# Görev Adımları:
+# 1. Başlangıç Alanından Çıkış: Minimum 15 saniye düz ileri gidiş
+# 2. Sağa 90° dönüş
+# 3. Minimum 15 saniye düz gidiş
+# 4. Minimum 1 metre çapında 360° daire manevrası (Saat yönünde - CW)
+# 5. Minimum 15 saniye düz gidiş
+# 6. Sağa 90° dönüş
+# 7. Minimum 15 saniye düz gidiş (Başlangıç alanına dönüş)
+# =============================================================================
+
+global:
+  vertical_force: 0.0 # Sabit dikey itki (Derinliği korumak/batmak için)
+  loop_rate_hz: 10    # Planner döngü frekansı
+
+mission:
+  # --- Başlangıç Beklemesi ---
+  - type: "wait"
+    duration: 20.0
+
+  # --- 1. Düz Gidiş (Yukarı) ---
+  - type: "straight"
+    duration: 18.0
+    force: 0.5
+
+  # --- 1. Dönüş (Sağa 90°) ---
+  - type: "turn"
+    relative_yaw_deg: -90.0    # 90° saat yönünde (sağa)
+
+  - type: "wait"
+    duration: 1.0
+
+  # --- 2. Düz Gidiş (Sağa) ---
+  - type: "straight"
+    duration: 18.0
+    force: 0.5
+
+  # --- 1.5 Dönüş (Sağa 90°) ---
+  - type: "turn"
+    relative_yaw_deg: -90.0    # 90° saat yönünde (sağa)
+
+  - type: "wait"
+    duration: 1.0
+
+  # --- 3. Daire Manevrası (Min 1m Çapında 360° Dönüş) ---
+  - type: "circle"
+    duration: 30.0      # 360° tamamlama süresi (25 sn, ~1m+ çap için)
+    force: 1.0          # Daire çizerken ileri itki
+    direction: "cw"     # Saat yönünde daire dönüşü
+
+  - type: "wait"
+    duration: 1.0
+
+  # --- 4. Düz Gidiş (Aşağı Doğru - Minimum 15 Saniye) ---
+  - type: "straight"
+    duration: 18.0
+    force: 0.5
+
+  # --- 2. Dönüş (Sağa 90° - Başlangıç Alanına Yönelme) ---
+  - type: "turn"
+    relative_yaw_deg: -90.0    # 90° saat yönünde (sağa)
+
+  - type: "wait"
+    duration: 1.0
+
+  # --- 5. Düz Gidiş (Başlangıç Alanına Giriş - Minimum 15 Saniye) ---
+  - type: "straight"
+    duration: 18.0
+    force: 0.5
+
+  # --- Bitiş Beklemesi ---
+  - type: "wait"
+    duration: 5.0
+
+  # --- Görev Sonu / Motorları Durdur ---
+  - type: "stop"
+

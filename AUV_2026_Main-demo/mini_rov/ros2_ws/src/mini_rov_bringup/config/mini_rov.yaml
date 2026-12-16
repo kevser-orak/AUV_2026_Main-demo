@@ -1,0 +1,177 @@
+# Mini ROV (Raspberry Pi Zero 2W) parameters.
+#
+# Node names are the ones set inside the component container, so the wildcard
+# prefix `/**` lets the same file work whether nodes run composed or standalone.
+
+/**/safety_supervisor:
+  ros__parameters:
+    # Pi-side watchdogs. These are deliberately tighter than the STM32's own
+    # 1000 ms failsafe so the ROV reacts to a dead tether before the firmware
+    # has to, and reports *why* it stopped.
+    pilot_timeout: 0.5        # s without /mini_rov/cmd_vel -> disarm
+    stm32_timeout: 1.0        # s without UART telemetry -> disarm
+    imu_timeout: 1.0          # s without IMU -> flagged (see require_imu)
+    require_imu: false        # IMU loss degrades stabilisation, does not ground the ROV
+    max_linear: 1.0           # clamp on incoming pilot commands
+    max_angular: 1.0
+    status_rate_hz: 50.0
+
+/**/pid_controller:
+  ros__parameters:
+    control_rate_hz: 50.0
+
+    stabilize_roll: true
+    stabilize_pitch: true
+    hold_heading: true
+
+    roll_setpoint_deg: 0.0
+    pitch_setpoint_deg: 0.0
+
+    # Above this stick deflection the pilot is considered to be actively
+    # turning, so heading hold releases and re-latches when they stop.
+    yaw_command_deadzone: 0.05
+
+    # Pilot stick (-1..1) -> body force/torque. Tune against the real thrusters.
+    max_surge_force: 30.0     # N
+    max_sway_force: 30.0      # N  (unreachable with the default 4-thruster layout)
+    max_heave_force: 30.0     # N
+    max_yaw_torque: 5.0       # N*m
+
+    imu_timeout: 0.5          # s; beyond this, fall back to pass-through control
+
+    # Attitude loops. Start conservative in the pool and raise kp until the ROV
+    # just begins to oscillate, then back off ~30%.
+    roll:
+      kp: 2.0
+      ki: 0.05
+      kd: 0.5
+      deadzone_deg: 2.0
+      output_limit: 5.0       # N*m
+      integral_limit: 0.0     # 0 -> reuse output_limit
+    pitch:
+      kp: 2.0
+      ki: 0.05
+      kd: 0.5
+      deadzone_deg: 2.0
+      output_limit: 5.0
+      integral_limit: 0.0
+    yaw:
+      kp: 3.0
+      ki: 0.10
+      kd: 0.8
+      deadzone_deg: 2.0
+      output_limit: 5.0
+      integral_limit: 0.0
+
+/**/thruster_allocator:
+  ros__parameters:
+    max_thrust_newtons: 30.0
+    output_deadband: 0.02     # suppress sub-2% commands so ESCs stop humming
+    report_unachievable: true
+
+    # THE MIXER. Pilot and stabilisation demands are summed (in wrench space,
+    # which is provably identical to per-motor summation - see allocation.hpp),
+    # any /mini_rov/thrusters/trim is added, then the result is bounded to the
+    # [-1, 1] the STM32 expects.
+    #
+    #   clamp : bound each motor independently. Unsaturated motors keep their
+    #           full value. This is what the vehicle spec calls for.
+    #   scale : shrink the whole vector until the worst motor fits, preserving
+    #           the direction of the resulting wrench at the cost of authority.
+    saturation: clamp
+
+    # Thruster Allocation Matrix, 6 rows (Fx Fy Fz Mx My Mz) x 4 columns
+    # (M0..M3 in DShot channel order: PA8, PA9, PA10, PA11), row-major.
+    #
+    # Default layout - 2 horizontal (surge + yaw), 2 vertical (heave + roll):
+    #
+    #          bow
+    #       M0     M1     horizontal, +/-0.15 m off the centreline
+    #       M2     M3     vertical,   +/-0.12 m off the centreline
+    #
+    # The Fy (sway) and My (pitch) rows are zero because this arrangement
+    # physically cannot produce them; the allocator's least-squares solve drops
+    # those demands instead of corrupting the axes that do work.
+    #
+    # >>> VERIFY AGAINST THE MECHANICAL DESIGN BEFORE THE FIRST WET TEST. <<<
+    tam: [
+       1.00,  1.00,  0.00,  0.00,   # Fx  surge
+       0.00,  0.00,  0.00,  0.00,   # Fy  sway   (unreachable)
+       0.00,  0.00,  1.00,  1.00,   # Fz  heave
+       0.00,  0.00,  0.12, -0.12,   # Mx  roll
+       0.00,  0.00,  0.00,  0.00,   # My  pitch  (unreachable)
+      -0.15,  0.15,  0.00,  0.00,   # Mz  yaw
+    ]
+
+    # Flip a sign here instead of rewiring an ESC or swapping motor leads.
+    thruster_directions: [1.0, 1.0, 1.0, 1.0]
+
+/**/stm32_bridge:
+  ros__parameters:
+    # On a Pi Zero 2W the PL011 UART must be freed from the console and from
+    # Bluetooth first - see mini_rov/scripts/setup_pi.sh.
+    port: /dev/ttyAMA0
+    baudrate: 115200          # fixed by the firmware's MX_USART2_UART_Init()
+
+    tx_rate_hz: 50.0          # must stay well above the firmware's 1 Hz failsafe floor
+    rx_poll_rate_hz: 200.0
+    battery_poll_rate_hz: 1.0
+
+    command_timeout: 0.3      # s without a thruster command -> send disarm
+
+    # The firmware holds every ESC at neutral for ~3 s at boot while arming them
+    # and does not service its RX ring during that window. Staying quiet avoids
+    # it waking up to a backlog of stale commands.
+    startup_delay: 4.0
+
+    # The F103 reads six ADC channels through 1:10 dividers. If those are wired
+    # to balance-lead taps (each measured from pack negative) the readings are
+    # cumulative and individual cells are the differences between them.
+    # Set false if the hardware instead measures each cell independently.
+    cells_are_cumulative: true
+    cell_full_voltage: 4.20
+    cell_empty_voltage: 3.30
+
+/**/mpu9250:
+  ros__parameters:
+    i2c_device: /dev/i2c-1
+    i2c_address: 0x68
+    frame_id: mini_rov_imu
+    use_mock: false           # true -> synthetic data, no hardware needed
+
+    sample_rate_hz: 100.0
+    accel_range_g: 4
+    gyro_range_dps: 500
+    dlpf_cfg: 3               # ~41 Hz bandwidth; cuts thruster vibration
+
+    madgwick_beta: 0.1
+    publish_attitude: true
+
+    # Averaged at startup - the vehicle must be still and out of the water.
+    calibration_samples: 200
+
+    accel_stddev: 0.05
+    gyro_stddev: 0.01
+    orientation_stddev: 0.05
+
+/**/camera_streamer:
+  ros__parameters:
+    # Ground station address. The stream is plain RTP/UDP and never touches DDS,
+    # and it is NOT re-encoded on the Jetson — the Jetson simply forwards it
+    # (see scripts/setup_jetson_network.sh). The GCS listens on this port for
+    # the Mini ROV pane; the main AUV feed arrives on 5600.
+    host: 10.42.0.1
+    port: 5000
+
+    width: 640
+    height: 480
+    framerate: 30
+    bitrate_bps: 2000000
+
+    source: v4l2src      # libcamerasrc | v4l2src | videotestsrc
+    device: /dev/video0
+    encoder: x264enc  # hardware VideoCore encoder; x264enc for desktops
+
+    autostart: true
+    restart_delay: 3.0
+    dry_run: false

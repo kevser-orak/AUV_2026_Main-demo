@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  auv_dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: auv_dev_container
+    network_mode: host
+    privileged: true
+    runtime: nvidia
+    volumes:
+      - ..:/workspace
+      - /dev:/dev
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ~/.Xauthority:/root/.Xauthority:rw
+      - ~/workspaces/isaac_ros-dev/src/isaac_ros_common:/workspace/ros2_ws/src/isaac_ros_common
+      - ~/workspaces/isaac_ros-dev/src/isaac_ros_nitros:/workspace/ros2_ws/src/isaac_ros_nitros
+      - ~/workspaces/isaac_ros-dev/src/isaac_ros_visual_slam:/workspace/ros2_ws/src/isaac_ros_visual_slam
+      - ~/workspaces/isaac_ros-dev/src/realsense-ros:/workspace/ros2_ws/src/realsense-ros
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcusolver.so.11:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcusolver.so.11
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcusparse.so.11:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcusparse.so.11
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcurand.so.10:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcurand.so.10
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcufft.so.10:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcufft.so.10
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libnvToolsExt.so:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libnvToolsExt.so
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcupti.so.11.4:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcupti.so.11.4
+      - /usr/local/cuda-11.4/targets/aarch64-linux/lib/libcudla.so.1:/usr/local/cuda-11.4/targets/aarch64-linux/lib/libcudla.so.1
+      - /usr/local/cuda-11.4/targets/aarch64-linux/include/nvToolsExt.h:/usr/local/cuda-11.4/targets/aarch64-linux/include/nvToolsExt.h
+      - /usr/lib/aarch64-linux-gnu/tegra:/usr/lib/aarch64-linux-gnu/tegra
+      - /usr/src/jetson_multimedia_api:/usr/src/jetson_multimedia_api
+      - /opt/nvidia/vpi2:/opt/nvidia/vpi2
+      - /usr/share/vpi2:/usr/share/vpi2
+      - /tmp/argus_socket:/tmp/argus_socket
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DISPLAY=${DISPLAY}
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    stdin_open: true
+    tty: true
+    working_dir: /workspace
+    command: bash
