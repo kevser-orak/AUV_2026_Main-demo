@@ -2,7 +2,8 @@
 """
 PyQt5 2D Grid Map, Waypoints (4x4m Kare 1 & Kare 2, 4m Varis),
 Mission Start/Cancel, 10:00 Mission Timer, Distance Ruler,
-Zone Entry Alerts, and Object Detection Panel.
+Persistent Event Log & Mission Status (+5 Bonus),
+and Isolated Target Detection Snapshot Panel (+5 Bonus).
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from PyQt5.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PyQt5.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -33,6 +34,9 @@ class DetectedObject:
     confidence: float
     x: float  # meters in arena
     y: float  # meters in arena
+    timestamp: str = '00:00'
+    zone: str = 'Kare Dışı'
+    snapshot: Optional[QPixmap] = None
 
 
 class GridMapCanvas(QWidget):
@@ -52,7 +56,7 @@ class GridMapCanvas(QWidget):
         self.min_y = -arena_size_m / 2.0
         self.max_y = arena_size_m / 2.0
 
-        self.setMinimumSize(420, 260)
+        self.setMinimumSize(400, 260)
         self.setObjectName('mapCanvas')
 
         # Waypoints: center coordinates for 'Kare 1', 'Kare 2', 'Varis'
@@ -255,12 +259,11 @@ class GridMapCanvas(QWidget):
                 br = self.world_to_screen(wx + h, wy - h)
                 sq_rect = QRectF(tl, br)
 
-                # 4x4m shaded area + dashed border
                 painter.setPen(QPen(col, 1.6, Qt.DashLine))
                 painter.setBrush(QColor(col.red(), col.green(), col.blue(), 28))
                 painter.drawRect(sq_rect)
 
-                # Corner buoys (4 corners)
+                # Corner buoys
                 painter.setPen(QPen(QColor('#0f172a'), 1.0))
                 painter.setBrush(QColor('#f97316'))
                 for cx, cy in (
@@ -279,7 +282,6 @@ class GridMapCanvas(QWidget):
                 painter.setBrush(col)
                 painter.drawEllipse(sp, 4.0, 4.0)
             else:
-                # Varis: 4m acceptance radius circle
                 radius_px = self.ARRIVAL_RADIUS_M * px_per_m
                 painter.setPen(QPen(col, 1.6, Qt.DashLine))
                 painter.setBrush(QColor(col.red(), col.green(), col.blue(), 22))
@@ -322,7 +324,7 @@ class GridMapCanvas(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(plot_rect)
 
-        # Waypoint labels (drawn above clip so text is always readable)
+        # Waypoint labels
         for name in ordered_names:
             pt = self.waypoints[name]
             if pt is None:
@@ -342,7 +344,7 @@ class GridMapCanvas(QWidget):
             painter.setPen(QColor('#fef08a'))
             painter.drawText(int(fsp.x()) + 10, int(fsp.y()) + 14, 'SON NOKTA')
 
-        # Detected objects
+        # Detected objects with square & timestamp label
         for det in self.detections:
             sp = self.world_to_screen(det.x, det.y)
             is_sel = det.obj_id == self.selected_detection_id
@@ -359,7 +361,11 @@ class GridMapCanvas(QWidget):
             painter.setBrush(col)
             painter.drawPolygon(diamond)
             painter.setPen(QColor('#fda4af'))
-            painter.drawText(int(sp.x()) + 9, int(sp.y()) + 4, f'#{det.obj_id} {det.label}')
+            painter.drawText(
+                int(sp.x()) + 9,
+                int(sp.y()) + 4,
+                f'#{det.obj_id} {det.label} ({det.zone}) {det.timestamp}',
+            )
 
         # AUV heading triangle
         auv_sp = self.world_to_screen(self.auv_x, self.auv_y)
@@ -402,11 +408,11 @@ class GridMapCanvas(QWidget):
 
 class MissionMapPanel(QGroupBox):
     """
-    2D Grid Map + Mission Control:
+    2D Grid Map + Mission Control (Stage 2):
     - 4x4m squares from center points (Kare 1, Kare 2) + 4m radius Varis
     - Mission Start / Cancel buttons + 10:00 mission timer
-    - Idle startup (no auto-simulation, no figure-eight fallback)
-    - Distance ruler, live telemetry summary, zone entry alerts, object detection area
+    - Persistent Mission Status + Timestamped Event Log (+5 Kare Giris Bildirimi Bonus)
+    - Isolated Target Detection Snapshot with overlaid timestamp/coords/square (+5 Tespit Kaydi Bonus)
     """
 
     ROUTE_ORDER = ('Kare 1', 'Kare 2', 'Varis')
@@ -427,12 +433,23 @@ class MissionMapPanel(QGroupBox):
         self._det_counter = 0
         self._detections: List[DetectedObject] = []
 
+        self._visited_zones: Dict[str, Optional[str]] = {
+            'Kare 1': None,
+            'Kare 2': None,
+            'Varis': None,
+        }
+        self._surfaced_zones: Dict[str, Optional[str]] = {
+            'Kare 1': None,
+            'Kare 2': None,
+            'Varis': None,
+        }
+        self._first_detection_summary: Optional[str] = None
+
         self._mission_elapsed = QElapsedTimer()
         self._elapsed_sec = 0
 
         self._build_ui()
 
-        # Mission clock timer (updates 00:00 / 10:00 display)
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._on_clock_tick)
 
@@ -487,7 +504,7 @@ class MissionMapPanel(QGroupBox):
         top_bar.addWidget(self.btn_cancel_mission)
         outer_layout.addLayout(top_bar)
 
-        # --- Main Content (Map Left + Info Right) ---
+        # --- Main Content (Map Left + Dual Info Panel Right) ---
         main_layout = QHBoxLayout()
         main_layout.setSpacing(8)
 
@@ -499,10 +516,12 @@ class MissionMapPanel(QGroupBox):
         self.canvas.ruler_measured.connect(self._on_ruler_measured)
         left_col.addWidget(self.canvas, 1)
 
-        # Waypoint input row (Kare 1 center, Kare 2 center, Varis)
+        # Waypoint input row
         wp_row = QHBoxLayout()
         self.cmb_target = QComboBox()
-        self.cmb_target.addItems(list(self.ROUTE_ORDER))
+        self.cmb_target.addItem('Kare 1', 'Kare 1')
+        self.cmb_target.addItem('Kare 2', 'Kare 2')
+        self.cmb_target.addItem('Varış', 'Varis')
 
         self.spin_x = QDoubleSpinBox()
         self.spin_x.setRange(-10.0, 10.0)
@@ -555,52 +574,120 @@ class MissionMapPanel(QGroupBox):
 
         main_layout.addLayout(left_col, 3)
 
-        # Right column: Telemetry, Zone Entry Alert, Object Detection
-        right_col = QVBoxLayout()
-        right_col.setSpacing(6)
+        # --- Right Panel: Alert Banner on top + 2 sub-columns below ---
+        right_root = QVBoxLayout()
+        right_root.setContentsMargins(0, 0, 0, 0)
+        right_root.setSpacing(6)
 
-        tlm_box = QGroupBox('CANLI TELEMETRİ (SEYİR && YÖN)')
-        tlm_layout = QVBoxLayout(tlm_box)
-        tlm_layout.setSpacing(2)
-        self.lbl_pos = QLabel('Konum: X = -6.00 m, Y = -6.00 m')
-        self.lbl_heading = QLabel('Yön (Yaw/Heading): +45.0°')
-        self.lbl_alt_depth = QLabel('Derinlik: 0.00 m | Dip Yüksekliği: 0.00 m')
-        self.lbl_trail = QLabel('Geçen Yol İzi: 1 nokta (0.00 m)')
-        for lbl in (self.lbl_pos, self.lbl_heading, self.lbl_alt_depth, self.lbl_trail):
-            lbl.setStyleSheet('font-size: 11px; color: #e2e8f0;')
-            tlm_layout.addWidget(lbl)
-        right_col.addWidget(tlm_box)
-
-        alert_box = QGroupBox('KARE GİRİŞ BİLDİRİMİ')
-        alert_layout = QVBoxLayout(alert_box)
+        # Top prominent Zone Entry Alert banner
         self.lbl_zone_alert = QLabel('Koordinatları girip "Görevi Başlat" butonuna basın.')
         self.lbl_zone_alert.setWordWrap(True)
         self.lbl_zone_alert.setStyleSheet(
-            'background: #1e293b; color: #94a3b8; padding: 6px; '
+            'background: #1e293b; color: #94a3b8; padding: 6px 8px; '
             'border-radius: 4px; font-weight: bold; font-size: 11px;'
         )
-        alert_layout.addWidget(self.lbl_zone_alert)
-        right_col.addWidget(alert_box)
+        right_root.addWidget(self.lbl_zone_alert)
 
-        det_box = QGroupBox('OBJE TESPİT ALANI')
+        right_cols = QHBoxLayout()
+        right_cols.setSpacing(6)
+
+        # Sub-column 1: Telemetry + Mission Status + Event Log
+        info_left = QVBoxLayout()
+        info_left.setSpacing(6)
+
+        tlm_box = QGroupBox('CANLI TELEMETRİ')
+        tlm_layout = QVBoxLayout(tlm_box)
+        tlm_layout.setContentsMargins(6, 6, 6, 6)
+        tlm_layout.setSpacing(2)
+        self.lbl_pos = QLabel('X: -6.00 m | Y: -6.00 m')
+        self.lbl_heading = QLabel('Yön: +45.0° | İz: 0.00 m')
+        self.lbl_alt_depth = QLabel('Derinlik: 0.00 m | İrtifa: 0.00 m')
+        for lbl in (self.lbl_pos, self.lbl_heading, self.lbl_alt_depth):
+            lbl.setStyleSheet('font-size: 11px; color: #e2e8f0;')
+            tlm_layout.addWidget(lbl)
+        info_left.addWidget(tlm_box)
+
+        status_box = QGroupBox('GÖREV DURUMU')
+        status_layout = QVBoxLayout(status_box)
+        status_layout.setContentsMargins(6, 6, 6, 6)
+        status_layout.setSpacing(2)
+        self.lbl_st_k1 = QLabel('○ Kare 1: Bekleniyor')
+        self.lbl_st_k2 = QLabel('○ Kare 2: Bekleniyor')
+        self.lbl_st_det = QLabel('○ Obje Tespit: Bekleniyor')
+        self.lbl_st_varis = QLabel('○ Varış: Bekleniyor')
+        for lbl in (self.lbl_st_k1, self.lbl_st_k2, self.lbl_st_det, self.lbl_st_varis):
+            lbl.setStyleSheet('font-size: 11px; color: #94a3b8;')
+            status_layout.addWidget(lbl)
+        info_left.addWidget(status_box)
+
+
+        log_box = QGroupBox('OLAY KAYDI')
+        log_layout = QVBoxLayout(log_box)
+        log_layout.setContentsMargins(6, 6, 6, 6)
+        self.lst_event_log = QListWidget()
+        self.lst_event_log.setWordWrap(True)
+        self.lst_event_log.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.lst_event_log.setStyleSheet(
+            'font-size: 10px; font-family: Consolas, monospace; '
+            'background: #0f172a; color: #cbd5e1;'
+        )
+        log_layout.addWidget(self.lst_event_log)
+        info_left.addWidget(log_box, 1)
+
+        right_cols.addLayout(info_left, 1)
+
+        # Sub-column 2: Isolated Target Detection Snapshot + Metadata + History
+        info_right = QVBoxLayout()
+        info_right.setSpacing(6)
+
+        det_box = QGroupBox('HEDEF TESPİT KAYDI')
         det_layout = QVBoxLayout(det_box)
-        det_layout.setSpacing(4)
+        det_layout.setContentsMargins(6, 6, 6, 6)
+        det_layout.setSpacing(5)
+
+        self.lbl_det_badge = QLabel('TESPİT BEKLENİYOR')
+        self.lbl_det_badge.setAlignment(Qt.AlignCenter)
+        self.lbl_det_badge.setStyleSheet(
+            'background: #1e293b; color: #94a3b8; padding: 3px 6px; '
+            'border-radius: 3px; font-weight: bold; font-size: 10px;'
+        )
+        det_layout.addWidget(self.lbl_det_badge)
+
+        self.lbl_snapshot = QLabel('Obje tespit edildiğinde\nçerçeveli kare burada görünür')
+        self.lbl_snapshot.setFixedSize(202, 126)
+        self.lbl_snapshot.setAlignment(Qt.AlignCenter)
+        self.lbl_snapshot.setStyleSheet(
+            'background: #020617; color: #64748b; border: 1px solid #334155; '
+            'border-radius: 4px; font-size: 10px;'
+        )
+        det_layout.addWidget(self.lbl_snapshot, 0, Qt.AlignHCenter)
+
+        self.lbl_det_meta = QLabel('Alan: — | Zaman: —\nKonum: — | Güven: —')
+        self.lbl_det_meta.setStyleSheet(
+            'background: #0f172a; color: #cbd5e1; padding: 4px 6px; '
+            'border-radius: 3px; font-size: 10px; font-family: Consolas, monospace;'
+        )
+        det_layout.addWidget(self.lbl_det_meta)
 
         self.lst_detections = QListWidget()
-        self.lst_detections.setMaximumHeight(82)
-        self.lst_detections.setStyleSheet('font-size: 11px; background: #0f172a;')
+        self.lst_detections.setStyleSheet(
+            'font-size: 10px; background: #0f172a; color: #f8fafc;'
+        )
         self.lst_detections.currentRowChanged.connect(self._on_detection_selected)
-        det_layout.addWidget(self.lst_detections)
+        det_layout.addWidget(self.lst_detections, 1)
 
-        btn_det = QPushButton('+ Örnek Obje Tespiti Ekle (Test)')
-        btn_det.clicked.connect(self._on_add_sample_detection)
-        det_layout.addWidget(btn_det)
+        self.btn_det = QPushButton('+ Test Tespiti Ekle')
+        self.btn_det.clicked.connect(self._on_add_sample_detection)
+        det_layout.addWidget(self.btn_det)
 
-        right_col.addWidget(det_box, 1)
+        info_right.addWidget(det_box, 1)
+        right_cols.addLayout(info_right, 1)
+
+        right_root.addLayout(right_cols, 1)
 
         right_widget = QWidget()
-        right_widget.setLayout(right_col)
-        right_widget.setFixedWidth(250)
+        right_widget.setLayout(right_root)
+        right_widget.setFixedWidth(440)
         main_layout.addWidget(right_widget)
 
         outer_layout.addLayout(main_layout, 1)
@@ -612,8 +699,84 @@ class MissionMapPanel(QGroupBox):
         total_sec = max(0, int(total_sec))
         return f'{total_sec // 60:02d}:{total_sec % 60:02d}'
 
+    @staticmethod
+    def _display_name(zone_key: str) -> str:
+        return 'Varış' if zone_key == 'Varis' else zone_key
+
+    @staticmethod
+    def _entry_phrase(zone_key: str) -> str:
+        if zone_key == 'Kare 1':
+            return "Kare 1'e girildi"
+        if zone_key == 'Kare 2':
+            return "Kare 2'ye girildi"
+        return 'Varış bölgesine girildi'
+
+    @staticmethod
+    def _exit_phrase(zone_key: str) -> str:
+        if zone_key == 'Kare 1':
+            return "Kare 1'den çıkıldı"
+        if zone_key == 'Kare 2':
+            return "Kare 2'den çıkıldı"
+        return 'Varış bölgesinden çıkıldı'
+
     def _current_timestamp(self) -> str:
         return self._format_mmss(self._elapsed_sec)
+
+    def _append_event(self, message: str, timestamp: Optional[str] = None) -> None:
+        ts = self._current_timestamp() if timestamp is None else timestamp
+        self.lst_event_log.addItem(f'{ts}  {message}')
+        self.lst_event_log.scrollToBottom()
+
+    def _update_mission_checklist(self) -> None:
+        def _style(done: bool) -> str:
+            return (
+                'font-size: 11px; color: #4ade80; font-weight: bold;'
+                if done
+                else 'font-size: 11px; color: #94a3b8;'
+            )
+
+        for key, lbl in (('Kare 1', self.lbl_st_k1), ('Kare 2', self.lbl_st_k2)):
+            surf_t = self._surfaced_zones[key]
+            vis_t = self._visited_zones[key]
+            if surf_t:
+                lbl.setText(f'✓ {key}: Yüzeye çıkış ({surf_t})')
+                lbl.setStyleSheet(_style(True))
+            elif vis_t:
+                lbl.setText(f'✓ {key}: Girildi ({vis_t})')
+                lbl.setStyleSheet(_style(True))
+            else:
+                lbl.setText(f'○ {key}: Bekleniyor')
+                lbl.setStyleSheet(_style(False))
+
+        if self._first_detection_summary:
+            self.lbl_st_det.setText(f'✓ {self._first_detection_summary}')
+            self.lbl_st_det.setStyleSheet(_style(True))
+        else:
+            self.lbl_st_det.setText('○ Obje Tespit: Bekleniyor')
+            self.lbl_st_det.setStyleSheet(_style(False))
+
+        var_t = self._surfaced_zones['Varis'] or self._visited_zones['Varis']
+        if var_t:
+            self.lbl_st_varis.setText(f'✓ Varış: Ulaşıldı ({var_t})')
+            self.lbl_st_varis.setStyleSheet(_style(True))
+        else:
+            self.lbl_st_varis.setText('○ Varış: Bekleniyor')
+            self.lbl_st_varis.setStyleSheet(_style(False))
+
+    def _reset_detection_panel(self) -> None:
+        self._detections.clear()
+        self._det_counter = 0
+        self._first_detection_summary = None
+        self.lst_detections.clear()
+        self.canvas.set_detections([], None)
+        self.lbl_det_badge.setText('TESPİT BEKLENİYOR')
+        self.lbl_det_badge.setStyleSheet(
+            'background: #1e293b; color: #94a3b8; padding: 3px 6px; '
+            'border-radius: 3px; font-weight: bold; font-size: 10px;'
+        )
+        self.lbl_snapshot.setPixmap(QPixmap())
+        self.lbl_snapshot.setText('Obje tespit edildiğinde\nçerçeveli kare burada görünür')
+        self.lbl_det_meta.setText('Alan: — | Zaman: —\nKonum: — | Güven: —')
 
     def _set_mission_status(self, text: str, bg: str, fg: str) -> None:
         self.lbl_mission_status.setText(text)
@@ -634,6 +797,178 @@ class MissionMapPanel(QGroupBox):
                 pts.append((name, coord[0], coord[1]))
         return pts
 
+    def _detect_square_name(self, x: float, y: float) -> str:
+        """Return 'Kare 1' or 'Kare 2' if (x, y) is inside/on its 4x4m boundary."""
+        h = GridMapCanvas.SQUARE_HALF_M
+        for name in ('Kare 1', 'Kare 2'):
+            pt = self.canvas.waypoints.get(name)
+            if pt is not None and abs(x - pt[0]) <= h and abs(y - pt[1]) <= h:
+                return name
+        return 'Kare Dışı'
+
+    def _create_annotated_snapshot(
+        self,
+        label: str,
+        confidence: float,
+        x: float,
+        y: float,
+        timestamp: str,
+        zone: str,
+        frame_pixmap: Optional[QPixmap] = None,
+        bbox: Optional[Tuple[int, int, int, int]] = None,
+    ) -> QPixmap:
+        """Render target frame with bounding box + overlaid timestamp/coords/square (+5 bonus)."""
+        if frame_pixmap is not None and not frame_pixmap.isNull():
+            pix = frame_pixmap.copy()
+        else:
+            # Preview frame when running desktop tests without live camera
+            pix = QPixmap(320, 200)
+            p_bg = QPainter(pix)
+            p_bg.setRenderHint(QPainter.Antialiasing)
+            grad = QLinearGradient(0, 0, 0, 200)
+            grad.setColorAt(0.0, QColor('#0e3a4c'))
+            grad.setColorAt(0.72, QColor('#134e5e'))
+            grad.setColorAt(1.0, QColor('#3f3a2c'))
+            p_bg.fillRect(0, 0, 320, 200, grad)
+
+            # Synthetic target hexagon in center
+            hex_pts = QPolygonF([
+                QPointF(160, 72),
+                QPointF(186, 86),
+                QPointF(186, 114),
+                QPointF(160, 128),
+                QPointF(134, 114),
+                QPointF(134, 86),
+            ])
+            p_bg.setPen(QPen(QColor('#fed7aa'), 1.5))
+            p_bg.setBrush(QColor('#ea580c'))
+            p_bg.drawPolygon(hex_pts)
+            p_bg.end()
+            bbox = (122, 62, 198, 138)
+
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w, h = pix.width(), pix.height()
+
+        # Bounding box & label
+        if bbox is not None:
+            x1, y1, x2, y2 = bbox
+            painter.setPen(QPen(QColor('#22c55e'), 2.5))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(x1, y1, x2 - x1, y2 - y1))
+
+            tag_rect = QRectF(x1, max(2, y1 - 20), max(115, x2 - x1), 18)
+            painter.fillRect(tag_rect, QColor('#16a34a'))
+            painter.setPen(QColor('#ffffff'))
+            painter.setFont(QFont('Sans', 8, QFont.Bold))
+            painter.drawText(
+                tag_rect.adjusted(4, 0, -2, 0),
+                Qt.AlignVCenter | Qt.AlignLeft,
+                f'{label} {confidence * 100:.0f}%',
+            )
+
+        # Bottom info strip with timestamp, estimated coordinates & square (+5 bonus)
+        bar_h = 26
+        bar_rect = QRectF(0, h - bar_h, w, bar_h)
+        painter.fillRect(bar_rect, QColor(2, 6, 23, 215))
+        painter.setPen(QColor('#fde047'))
+        painter.setFont(QFont('Consolas', 8, QFont.Bold))
+        painter.drawText(
+            bar_rect.adjusted(6, 0, -6, 0),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            f'{timestamp} | ({x:+.1f}, {y:+.1f})m | {zone.upper()}',
+        )
+        painter.end()
+        return pix
+
+    def _show_detection_details(self, det: DetectedObject) -> None:
+        self.lbl_det_badge.setText(f'TESPİT EDİLDİ — {det.zone.upper()}')
+        self.lbl_det_badge.setStyleSheet(
+            'background: #991b1b; color: #fee2e2; padding: 3px 6px; '
+            'border-radius: 3px; font-weight: bold; font-size: 10px;'
+        )
+        if det.snapshot is not None:
+            scaled = det.snapshot.scaled(
+                self.lbl_snapshot.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+            )
+            self.lbl_snapshot.setPixmap(scaled)
+        self.lbl_det_meta.setText(
+            f'Alan: {det.zone} | Zaman: {det.timestamp}\n'
+            f'Konum: ({det.x:+.1f}, {det.y:+.1f})m | Güven: %{det.confidence * 100:.0f}'
+        )
+
+    # --- Public Hooks (Live Telemetry, Surfacing, Vision Detections) ---
+
+    def update_live_telemetry(
+        self, x: float, y: float, yaw_deg: float, depth_m: float = 0.0, altitude_m: float = 0.0
+    ) -> None:
+        """Feed real AUV telemetry here; automatically stops desktop test simulation."""
+        if self._sim_timer.isActive():
+            self._sim_timer.stop()
+            self.btn_sim.setChecked(False)
+            self.btn_sim.setText('Test Sim: Kapalı')
+        self.canvas.update_auv_pose(x, y, yaw_deg)
+        self._update_telemetry_labels(depth_m=depth_m, altitude_m=altitude_m)
+        if self._mission_active:
+            self._check_zone_entry(x, y)
+
+    def mark_surfaced(self, zone_key: Optional[str] = None) -> None:
+        """Record a surfacing event (from real depth sensor or mission logic)."""
+        target_zone = zone_key or self._active_zone
+        if not target_zone or target_zone not in self._surfaced_zones:
+            return
+        if self._surfaced_zones[target_zone] is not None:
+            return
+        ts = self._current_timestamp()
+        self._surfaced_zones[target_zone] = ts
+        disp = self._display_name(target_zone)
+        self._append_event(f'{disp} — yüzeye çıkış', timestamp=ts)
+        self._update_mission_checklist()
+
+    def register_detection(
+        self,
+        label: str,
+        confidence: float,
+        x: float,
+        y: float,
+        frame_pixmap: Optional[QPixmap] = None,
+        bbox: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
+        """Register an automatic vision detection with frozen snapshot, timestamp, and square."""
+        self._det_counter += 1
+        ts = self._current_timestamp()
+        zone = self._detect_square_name(x, y)
+        snapshot = self._create_annotated_snapshot(
+            label=label,
+            confidence=confidence,
+            x=x,
+            y=y,
+            timestamp=ts,
+            zone=zone,
+            frame_pixmap=frame_pixmap,
+            bbox=bbox,
+        )
+        det = DetectedObject(
+            obj_id=self._det_counter,
+            label=label,
+            confidence=confidence,
+            x=x,
+            y=y,
+            timestamp=ts,
+            zone=zone,
+            snapshot=snapshot,
+        )
+        self._detections.append(det)
+        if self._first_detection_summary is None:
+            self._first_detection_summary = f'Obje ({zone}) {ts}'
+
+        self._append_event(
+            f'Obje tespit: {label} ({zone}) ({x:.1f}, {y:.1f})m',
+            timestamp=ts,
+        )
+        self._update_mission_checklist()
+        self._refresh_detection_list(select_last=True)
+
     # --- Mission Start / Cancel / Clock ---
 
     def _on_start_mission(self) -> None:
@@ -650,6 +985,12 @@ class MissionMapPanel(QGroupBox):
         self._active_zone = None
         self._sim_t = 0.0
         self._elapsed_sec = 0
+        self._visited_zones = {'Kare 1': None, 'Kare 2': None, 'Varis': None}
+        self._surfaced_zones = {'Kare 1': None, 'Kare 2': None, 'Varis': None}
+
+        self.lst_event_log.clear()
+        self._reset_detection_panel()
+        self._update_mission_checklist()
 
         self.canvas.unlock_trail()
         self.canvas.clear_trail()
@@ -663,6 +1004,7 @@ class MissionMapPanel(QGroupBox):
         self.btn_cancel_mission.setEnabled(True)
         self._set_mission_status('DURUM: OTONOM GÖREV AKTİF', '#065f46', '#a7f3d0')
         self._set_zone_alert('00:00 — Görev başlatıldı. Hedeflere intikal bekleniyor.', neutral=True)
+        self._append_event('Görev başlatıldı', timestamp='00:00')
 
         self.mission_start_requested.emit(dict(self.canvas.waypoints))
 
@@ -676,14 +1018,13 @@ class MissionMapPanel(QGroupBox):
         self._clock_timer.stop()
         self._sim_timer.stop()
 
+        ts = self._current_timestamp()
         self._set_waypoint_controls_enabled(True)
         self.btn_start_mission.setEnabled(True)
         self.btn_cancel_mission.setEnabled(False)
         self._set_mission_status('DURUM: GÖREV İPTAL EDİLDİ', '#7f1d1d', '#fecaca')
-        self._set_zone_alert(
-            f'{self._current_timestamp()} — Görev operatör/hakem tarafından iptal edildi.',
-            neutral=True,
-        )
+        self._set_zone_alert(f'{ts} — Görev operatör/hakem tarafından iptal edildi.', neutral=True)
+        self._append_event('Görev iptal edildi', timestamp=ts)
         self.mission_cancel_requested.emit()
 
     def _finish_mission(self, reason: str) -> None:
@@ -692,11 +1033,14 @@ class MissionMapPanel(QGroupBox):
         self._sim_timer.stop()
         self.canvas.lock_final_point()
 
+        ts = self._current_timestamp()
         self._set_waypoint_controls_enabled(True)
         self.btn_start_mission.setEnabled(True)
         self.btn_cancel_mission.setEnabled(False)
         self._set_mission_status('DURUM: GÖREV TAMAMLANDI', '#1e3a8a', '#bfdbfe')
-        self._set_zone_alert(f'{self._current_timestamp()} — {reason}', neutral=False)
+        self._set_zone_alert(f'{ts} — {reason}', neutral=False)
+        self._append_event(reason, timestamp=ts)
+        self._update_mission_checklist()
 
     def _on_clock_tick(self) -> None:
         if not self._mission_active:
@@ -725,27 +1069,16 @@ class MissionMapPanel(QGroupBox):
             'font-family: Consolas, monospace; font-size: 12px;'
         )
 
-    # --- Public hook for real telemetry ---
-
-    def update_live_telemetry(
-        self, x: float, y: float, yaw_deg: float, depth_m: float = 0.0, altitude_m: float = 0.0
-    ) -> None:
-        """Feed real AUV telemetry here; automatically stops desktop test simulation."""
-        if self._sim_timer.isActive():
-            self._sim_timer.stop()
-            self.btn_sim.setChecked(False)
-            self.btn_sim.setText('Test Sim: Kapalı')
-        self.canvas.update_auv_pose(x, y, yaw_deg)
-        self._update_telemetry_labels(depth_m=depth_m, altitude_m=altitude_m)
-        if self._mission_active:
-            self._check_zone_entry(x, y)
-
     # --- UI Handlers ---
+
+    def _current_target_key(self) -> str:
+        data = self.cmb_target.currentData()
+        return str(data) if data else 'Kare 1'
 
     def _on_canvas_clicked(self, wx: float, wy: float) -> None:
         if self._mission_active:
             return
-        target = self.cmb_target.currentText()
+        target = self._current_target_key()
         self.spin_x.setValue(wx)
         self.spin_y.setValue(wy)
         self.canvas.set_waypoint(target, wx, wy)
@@ -754,7 +1087,7 @@ class MissionMapPanel(QGroupBox):
     def _on_add_waypoint_clicked(self) -> None:
         if self._mission_active:
             return
-        target = self.cmb_target.currentText()
+        target = self._current_target_key()
         wx = float(self.spin_x.value())
         wy = float(self.spin_y.value())
         self.canvas.set_waypoint(target, wx, wy)
@@ -776,7 +1109,7 @@ class MissionMapPanel(QGroupBox):
     def _on_toggle_ruler(self, checked: bool) -> None:
         self.canvas.set_ruler_enabled(checked)
         if checked:
-            self.btn_ruler.setText('Mesafe Cetveli: Açık (2 Nokta Seç)')
+            self.btn_ruler.setText('Mesafe Cetveli: Açık (2 Nokta)')
             self.lbl_ruler.setText('Mesafe: 1. noktayı tıkla...')
         else:
             self.btn_ruler.setText('Mesafe Cetveli: Kapalı')
@@ -797,48 +1130,62 @@ class MissionMapPanel(QGroupBox):
         self.canvas.clear_trail()
         self._update_telemetry_labels(depth_m=0.0, altitude_m=0.0)
 
-    def _refresh_detection_list(self) -> None:
+    def _refresh_detection_list(self, select_last: bool = False) -> None:
+        self.lst_detections.blockSignals(True)
         self.lst_detections.clear()
         for det in self._detections:
             self.lst_detections.addItem(
-                f'#{det.obj_id} {det.label} ({det.confidence*100:.0f}%) @ ({det.x:.1f}, {det.y:.1f})m'
+                f'#{det.obj_id} {det.label} ({det.zone}) {det.timestamp}'
             )
-        sel_id = self._detections[0].obj_id if self._detections else None
-        if self._detections and self.lst_detections.currentRow() < 0:
-            self.lst_detections.setCurrentRow(0)
-        self.canvas.set_detections(self._detections, sel_id)
+        self.lst_detections.blockSignals(False)
+
+        if not self._detections:
+            self.canvas.set_detections([], None)
+            return
+
+        row = len(self._detections) - 1 if select_last else max(0, self.lst_detections.currentRow())
+        self.lst_detections.setCurrentRow(row)
+        sel = self._detections[row]
+        self.canvas.set_detections(self._detections, sel.obj_id)
+        self._show_detection_details(sel)
 
     def _on_detection_selected(self, row: int) -> None:
         if 0 <= row < len(self._detections):
             sel = self._detections[row]
             self.canvas.set_detections(self._detections, sel.obj_id)
+            self._show_detection_details(sel)
         else:
             self.canvas.set_detections(self._detections, None)
 
     def _on_add_sample_detection(self) -> None:
-        self._det_counter += 1
-        angle = self._det_counter * 1.15
-        nx = round(5.5 * math.cos(angle), 1)
-        ny = round(5.5 * math.sin(angle), 1)
-        labels = ['Hedef Obje', 'Şamandıra', 'Boru / Pipe']
-        lbl = labels[(self._det_counter - 1) % len(labels)]
-        self._detections.append(
-            DetectedObject(self._det_counter, lbl, 0.89, nx, ny)
+        """Desktop test helper: places a sample detection inside Kare 2 (or Kare 1 / AUV)."""
+        base = self.canvas.waypoints.get('Kare 2') or self.canvas.waypoints.get('Kare 1')
+        if base is not None:
+            angle = (self._det_counter + 1) * 1.3
+            nx = round(base[0] + 0.8 * math.cos(angle), 1)
+            ny = round(base[1] + 0.8 * math.sin(angle), 1)
+        else:
+            nx = round(self.canvas.auv_x, 1)
+            ny = round(self.canvas.auv_y, 1)
+
+        self.register_detection(
+            label='Hedef Obje',
+            confidence=0.91,
+            x=nx,
+            y=ny,
         )
-        self._refresh_detection_list()
-        self.lst_detections.setCurrentRow(len(self._detections) - 1)
 
     def _set_zone_alert(self, text: str, neutral: bool = False) -> None:
         self.lbl_zone_alert.setText(text)
         if neutral:
             self.lbl_zone_alert.setStyleSheet(
-                'background: #1e293b; color: #94a3b8; padding: 6px; '
+                'background: #1e293b; color: #94a3b8; padding: 6px 8px; '
                 'border-radius: 4px; font-weight: bold; font-size: 11px;'
             )
         else:
             self.lbl_zone_alert.setStyleSheet(
                 'background: #064e3b; border: 1px solid #10b981; color: #a7f3d0; '
-                'padding: 6px; border-radius: 4px; font-weight: bold; font-size: 11px;'
+                'padding: 6px 8px; border-radius: 4px; font-weight: bold; font-size: 11px;'
             )
 
     def _is_inside_zone(self, name: str, x: float, y: float, wx: float, wy: float) -> bool:
@@ -849,7 +1196,12 @@ class MissionMapPanel(QGroupBox):
 
     def _check_zone_entry(self, x: float, y: float) -> None:
         entered_now: Optional[str] = None
+        has_squares = any(self.canvas.waypoints.get(k) is not None for k in ('Kare 1', 'Kare 2'))
+        visited_any_square = any(self._visited_zones[k] is not None for k in ('Kare 1', 'Kare 2'))
+
         for name in self.ROUTE_ORDER:
+            if name == 'Varis' and has_squares and not visited_any_square:
+                continue
             pt = self.canvas.waypoints.get(name)
             if pt is not None and self._is_inside_zone(name, x, y, pt[0], pt[1]):
                 entered_now = name
@@ -858,14 +1210,21 @@ class MissionMapPanel(QGroupBox):
         ts = self._current_timestamp()
         if entered_now and entered_now != self._active_zone:
             self._active_zone = entered_now
+            phrase = self._entry_phrase(entered_now)
             self._set_zone_alert(
-                f'{ts} — GİRİŞ YAPILDI: {entered_now} bölgesine girildi! ({x:.1f}m, {y:.1f}m)',
+                f'{ts} — {phrase}! ({x:.1f}m, {y:.1f}m)',
                 neutral=False,
             )
+            self._append_event(f'{phrase} ({x:.1f}, {y:.1f})m', timestamp=ts)
+            if self._visited_zones[entered_now] is None:
+                self._visited_zones[entered_now] = ts
+                self._update_mission_checklist()
         elif not entered_now and self._active_zone is not None:
             prev = self._active_zone
             self._active_zone = None
-            self._set_zone_alert(f'{ts} — {prev} bölgesinden çıkıldı. Seyir sürüyor.', neutral=True)
+            exit_msg = self._exit_phrase(prev)
+            self._set_zone_alert(f'{ts} — {exit_msg}. Seyir sürüyor.', neutral=True)
+            self._append_event(exit_msg, timestamp=ts)
 
     def _trail_length_m(self) -> float:
         pts = self.canvas.trail
@@ -878,13 +1237,11 @@ class MissionMapPanel(QGroupBox):
         x = self.canvas.auv_x
         y = self.canvas.auv_y
         yaw = self.canvas.auv_yaw
-        n_pts = len(self.canvas.trail)
         dist_m = self._trail_length_m()
 
-        self.lbl_pos.setText(f'Konum: X = {x:+.2f} m, Y = {y:+.2f} m')
-        self.lbl_heading.setText(f'Yön (Yaw/Heading): {yaw:+.1f}°')
-        self.lbl_alt_depth.setText(f'Derinlik: {depth_m:.2f} m | Dip Yüksekliği: {altitude_m:.2f} m')
-        self.lbl_trail.setText(f'Geçen Yol İzi: {n_pts} nokta ({dist_m:.2f} m)')
+        self.lbl_pos.setText(f'X: {x:+.2f} m | Y: {y:+.2f} m')
+        self.lbl_heading.setText(f'Yön: {yaw:+.1f}° | İz: {dist_m:.2f} m')
+        self.lbl_alt_depth.setText(f'Derinlik: {depth_m:.2f} m | İrtifa: {altitude_m:.2f} m')
 
     def _step_simulation(self) -> None:
         if not self._mission_active:
@@ -924,8 +1281,9 @@ class MissionMapPanel(QGroupBox):
             if self._route_index + 1 < len(route_pts):
                 self._route_index += 1
             else:
+                disp = self._display_name(target_name)
                 self._finish_mission(
-                    f'{target_name} hedefine ulaşıldı! Son iz noktası kilitlendi.'
+                    f'{disp} hedefine ulaşıldı! Son iz noktası kilitlendi.'
                 )
             return
 
