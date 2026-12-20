@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Ground Control Station — main window.
+Ground Control Station — main window (TEKNOFEST 2027 İleri Kategori).
 
-Threading: the socket work lives in Link's own thread; this file runs entirely
-on the Qt thread and only ever reads Link's cached state. One 50 Hz timer polls
-the joystick and keyboard and sends exactly one CONTROL packet.
+Layout:
+- Main (left/center): Full-height MissionMapPanel (4x4m squares, timer, event log, target snapshot)
+- Sidebar (right): 16:9 Live Camera + Link/Mode + Vehicle Telemetry (incl. Altitude) + Safety/Competition Controls
 
     python3 -m auv_gcs.gcs_app --config ../config/gcs.yaml
+    python3 -m auv_gcs.gcs_app --competition
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QKeySequence
 from PyQt5.QtWidgets import (
     QApplication,
-    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -40,7 +40,6 @@ from PyQt5.QtWidgets import (
 
 from auv_gcs import protocol
 from auv_gcs.joystick import Joystick
-from auv_gcs.keyboard import HELP_TEXT, KeyboardPilot
 from auv_gcs.link import Link
 from auv_gcs.map_panel import MissionMapPanel
 from auv_gcs.protocol import Button, ControlPacket, MODE_AUTO, MODE_MANUAL, MODE_NAMES
@@ -92,6 +91,11 @@ DEFAULT_CONFIG = {
     'minirov': {'gain': 0.5, 'gain_step': 0.1},
 }
 
+DEFAULT_STATUS_MSG = (
+    'Hazır — Kare 1, Kare 2 ve Varış koordinatlarını girip "Görevi Başlat" '
+    'butonuna basın  |  Acil Durdur: Space  |  Yenile: F5  |  Kılavuz: F1'
+)
+
 
 def _merge(base: dict, override: dict) -> dict:
     """Recursive dict merge so a partial YAML only overrides what it names."""
@@ -111,7 +115,7 @@ def load_config(path: str | None) -> dict:
         print('PyYAML is not installed; using built-in defaults.', file=sys.stderr)
         return DEFAULT_CONFIG
     try:
-        with open(path, 'r') as fh:
+        with open(path, 'r', encoding='utf-8') as fh:
             return _merge(DEFAULT_CONFIG, yaml.safe_load(fh) or {})
     except OSError as exc:
         print(f'Could not read {path}: {exc}. Using built-in defaults.', file=sys.stderr)
@@ -123,12 +127,12 @@ def load_config(path: str | None) -> dict:
 # ---------------------------------------------------------------------------
 
 class Readout(QWidget):
-    """A label/value pair that can colour itself by state."""
+    """A compact label/value pair that can colour itself by state."""
 
     def __init__(self, caption: str, initial: str = '—', parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(1)
 
         self._caption = QLabel(caption)
@@ -137,7 +141,7 @@ class Readout(QWidget):
         self._value = QLabel(initial)
         self._value.setObjectName('value')
         font = QFont()
-        font.setPointSize(15)
+        font.setPointSize(12)
         font.setBold(True)
         self._value.setFont(font)
 
@@ -160,11 +164,11 @@ class GcsWindow(QMainWindow):
     BAD = '#f87171'
     IDLE = '#94a3b8'
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, competition_mode: bool = False):
         super().__init__()
         self.cfg = config
-        self.setWindowTitle('AUV 2026 — Ground Control Station')
-        self.resize(1440, 900)
+        self.setWindowTitle('HÜMA AUV — Komuta Kontrol Yazılımı (TEKNOFEST 2027)')
+        self.resize(1460, 880)
 
         link_cfg = self.cfg['link']
         self.link = Link(
@@ -175,18 +179,19 @@ class GcsWindow(QMainWindow):
         )
 
         self.joystick = Joystick(self.cfg['joystick'])
-        self.keyboard = KeyboardPilot(
-            gain=float(self.cfg['minirov']['gain']),
-            gain_step=float(self.cfg['minirov']['gain_step']),
-        )
 
         self.mode = MODE_AUTO
         self.armed = False
         self.estop = False
+        self.competition_mode = False
         self._ping_divider = 0
 
         self._build_ui()
         self._apply_style()
+
+        if competition_mode:
+            self.btn_comp_mode.setChecked(True)
+            self._set_competition_mode(True)
 
         rate = max(1, int(link_cfg['send_rate_hz']))
         self._tx_timer = QTimer(self)
@@ -221,25 +226,35 @@ class GcsWindow(QMainWindow):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(8)
 
-        # ---- Left column: Main AUV camera + Map/Grid/Telemetry/Detection panel ----
-        video_cfg = self.cfg['video']
-        left_col = QVBoxLayout()
-        left_col.setSpacing(8)
-
-        aspect = bool(video_cfg.get('force_aspect_ratio', True))
-        self.auv_video = VideoPane(
-            'MAIN AUV — RealSense', int(video_cfg['auv_port']),
-            sink=video_cfg['sink'], latency_ms=int(video_cfg['latency_ms']),
-            force_aspect_ratio=aspect)
+        # ---- Main area (left/center): full-height Map, Timer, Event Log, Target Snapshot ----
         self.mission_map = MissionMapPanel()
+        self.mission_map.mission_start_requested.connect(self._on_mission_start_requested)
+        self.mission_map.mission_cancel_requested.connect(self._on_mission_cancel_requested)
+        root.addWidget(self.mission_map, 1)
 
-        left_col.addWidget(self.auv_video, 1)
-        left_col.addWidget(self.mission_map, 2)
-        root.addLayout(left_col, 3)
+        # ---- Right sidebar: 16:9 Live Camera + Telemetry + Controls ----
+        video_cfg = self.cfg['video']
+        aspect = bool(video_cfg.get('force_aspect_ratio', True))
 
-        # ---- Right column: telemetry / control ----
         side = QVBoxLayout()
-        side.setSpacing(8)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(6)
+
+        cam_box = QGroupBox('CANLI KAMERA')
+        cam_layout = QVBoxLayout(cam_box)
+        cam_layout.setContentsMargins(6, 6, 6, 6)
+        self.auv_video = VideoPane(
+            'MAIN AUV — RealSense',
+            int(video_cfg['auv_port']),
+            sink=video_cfg['sink'],
+            latency_ms=int(video_cfg['latency_ms']),
+            force_aspect_ratio=aspect,
+        )
+        self.auv_video.setMinimumHeight(200)
+        self.auv_video.setMaximumHeight(235)
+        cam_layout.addWidget(self.auv_video)
+        side.addWidget(cam_box)
+
         side.addWidget(self._build_status_box())
         side.addWidget(self._build_telemetry_box())
         side.addWidget(self._build_control_box())
@@ -247,26 +262,27 @@ class GcsWindow(QMainWindow):
 
         side_widget = QWidget()
         side_widget.setLayout(side)
-        side_widget.setFixedWidth(420)
-        root.addWidget(side_widget, 1)
+        side_widget.setFixedWidth(410)
+        root.addWidget(side_widget)
 
         self.setCentralWidget(central)
 
         self.status = QStatusBar()
         self.setStatusBar(self.status)
-        self.status.showMessage(HELP_TEXT)
+        self.status.showMessage(DEFAULT_STATUS_MSG)
 
     def _build_status_box(self) -> QGroupBox:
-        box = QGroupBox('LINK & MODE')
+        box = QGroupBox('BAĞLANTI && MOD')
         grid = QGridLayout(box)
-        grid.setSpacing(4)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(3)
 
-        self.r_link = Readout('LINK', 'OFFLINE')
-        self.r_mode = Readout('MODE', 'AUTO')
+        self.r_link = Readout('BAĞLANTI', 'OFFLINE')
+        self.r_mode = Readout('MOD', 'AUTO')
         self.r_armed = Readout('ARM', 'DISARMED')
-        self.r_state = Readout('MISSION STATE', 'UNKNOWN')
-        self.r_source = Readout('ACTIVE SOURCE', '—')
-        self.r_quality = Readout('LOSS / RTT', '—')
+        self.r_state = Readout('ARAÇ DURUMU', 'NO LINK')
+        self.r_source = Readout('KAYNAK', '—')
+        self.r_quality = Readout('KAYIP / RTT', '—')
 
         grid.addWidget(self.r_link, 0, 0)
         grid.addWidget(self.r_mode, 0, 1)
@@ -277,68 +293,75 @@ class GcsWindow(QMainWindow):
         return box
 
     def _build_telemetry_box(self) -> QGroupBox:
-        box = QGroupBox('VEHICLE')
+        box = QGroupBox('ARAÇ TELEMETRİSİ')
         grid = QGridLayout(box)
-        grid.setSpacing(4)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(3)
 
-        self.r_roll = Readout('ROLL', '0.0°')
-        self.r_pitch = Readout('PITCH', '0.0°')
-        self.r_yaw = Readout('YAW', '0.0°')
-        self.r_depth = Readout('DEPTH', '0.00 m')
-        self.r_temp = Readout('WATER', '0.0 °C')
-        self.r_volt = Readout('BATTERY', '0.0 V')
-        self.r_current = Readout('CURRENT', '0.0 A')
-        self.r_line = Readout('LINE CMD', '—')
-        self.r_thrust = Readout('THRUSTERS', '—')
+        self.r_roll = Readout('ROLL', '+0.0°')
+        self.r_pitch = Readout('PITCH', '+0.0°')
+        self.r_yaw = Readout('YAW (KERTERİZ)', '+0.0°')
+        self.r_depth = Readout('DERİNLİK', '0.00 m')
+        self.r_altitude = Readout('İRTİFA (DİP)', '0.00 m')
+        self.r_volt = Readout('BATARYA', '0.0 V')
+        self.r_temp = Readout('SU SICAKLIĞI', '0.0 °C')
+        self.r_current = Readout('AKIM', '0.0 A')
+        self.r_thrust = Readout('MOTORLAR', '—')
 
         grid.addWidget(self.r_roll, 0, 0)
         grid.addWidget(self.r_pitch, 0, 1)
         grid.addWidget(self.r_yaw, 0, 2)
         grid.addWidget(self.r_depth, 1, 0)
-        grid.addWidget(self.r_temp, 1, 1)
+        grid.addWidget(self.r_altitude, 1, 1)
         grid.addWidget(self.r_volt, 1, 2)
-        grid.addWidget(self.r_current, 2, 0)
-        grid.addWidget(self.r_line, 2, 1, 1, 2)
-        grid.addWidget(self.r_thrust, 3, 0, 1, 3)
+        grid.addWidget(self.r_temp, 2, 0)
+        grid.addWidget(self.r_current, 2, 1)
+        grid.addWidget(self.r_thrust, 2, 2)
         return box
 
     def _build_control_box(self) -> QGroupBox:
-        box = QGroupBox('CONTROL')
+        box = QGroupBox('GÜVENLİK && KONTROL')
         layout = QVBoxLayout(box)
-        layout.setSpacing(6)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
+
+        self.btn_comp_mode = QPushButton('YARIŞMA MODU: KAPALI (Test Araçları Açık)')
+        self.btn_comp_mode.setObjectName('compMode')
+        self.btn_comp_mode.setCheckable(True)
+        self.btn_comp_mode.setMinimumHeight(32)
+        self.btn_comp_mode.clicked.connect(self._set_competition_mode)
+        layout.addWidget(self.btn_comp_mode)
 
         row = QHBoxLayout()
-        self.btn_mode = QPushButton(f'SWITCH TO MANUAL{self._badge("toggle_mode")}')
-        self.btn_mode.setMinimumHeight(40)
+        self.btn_mode = QPushButton(f'MANUEL MODA GEÇ{self._badge("toggle_mode")}')
+        self.btn_mode.setMinimumHeight(34)
         self.btn_mode.clicked.connect(self._toggle_mode)
         row.addWidget(self.btn_mode)
 
         self.btn_arm = QPushButton(f'ARM{self._badge("arm")}')
-        self.btn_arm.setMinimumHeight(40)
+        self.btn_arm.setMinimumHeight(34)
         self.btn_arm.clicked.connect(self._toggle_arm)
         row.addWidget(self.btn_arm)
         layout.addLayout(row)
 
-        self.btn_estop = QPushButton(
-            f'EMERGENCY STOP  [{self._estop_badge()}]')
+        self.btn_estop = QPushButton(f'ACİL DURDUR  [{self._estop_badge()}]')
         self.btn_estop.setObjectName('estop')
-        self.btn_estop.setMinimumHeight(56)
+        self.btn_estop.setMinimumHeight(46)
         self.btn_estop.clicked.connect(self._toggle_estop)
         layout.addWidget(self.btn_estop)
 
         utility = QHBoxLayout()
-        self.btn_refresh = QPushButton('↻  REFRESH WINDOW  [F5]')
+        self.btn_refresh = QPushButton('↻  YENİLE  [F5]')
         self.btn_refresh.setObjectName('utility')
-        self.btn_refresh.setMinimumHeight(32)
-        self.btn_refresh.setToolTip(
-            'Repaint the whole window and restart the video receiver.')
+        self.btn_refresh.setMinimumHeight(28)
+        self.btn_refresh.setToolTip('Pencereyi yenile ve kamera alıcısını yeniden başlat.')
         self.btn_refresh.clicked.connect(self._refresh_window)
         utility.addWidget(self.btn_refresh)
 
-        self.btn_manual = QPushButton('?  USER MANUAL  [F1]')
+        self.btn_manual = QPushButton('?  KILAVUZ  [F1]')
         self.btn_manual.setObjectName('utility')
-        self.btn_manual.setMinimumHeight(32)
-        self.btn_manual.setToolTip('Open the AUV 2026 Field Manual in your browser.')
+        self.btn_manual.setMinimumHeight(28)
+        self.btn_manual.setToolTip('Saha kılavuzunu tarayıcıda aç.')
         self.btn_manual.clicked.connect(self._open_manual)
         utility.addWidget(self.btn_manual)
         layout.addLayout(utility)
@@ -347,12 +370,6 @@ class GcsWindow(QMainWindow):
         self.lbl_joystick.setObjectName('caption')
         self.lbl_joystick.setWordWrap(True)
         layout.addWidget(self.lbl_joystick)
-
-        hint = QLabel(HELP_TEXT)
-        hint.setObjectName('caption')
-        hint.setWordWrap(True)
-        hint.setFrameShape(QFrame.NoFrame)
-        layout.addWidget(hint)
         return box
 
     def _apply_style(self) -> None:
@@ -360,26 +377,32 @@ class GcsWindow(QMainWindow):
             QMainWindow, QWidget { background: #0f172a; color: #e2e8f0; }
             QGroupBox {
                 border: 1px solid #1e293b; border-radius: 6px;
-                margin-top: 10px; padding-top: 8px; font-weight: bold;
-                color: #94a3b8;
+                margin-top: 9px; padding-top: 6px; font-weight: bold;
+                color: #94a3b8; font-size: 11px;
             }
             QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-            QLabel#caption { color: #64748b; font-size: 10px; font-weight: normal; }
+            QLabel#caption { color: #64748b; font-size: 9px; font-weight: normal; }
             QLabel#value   { color: #e2e8f0; }
             QLabel#videoTitle {
-                color: #94a3b8; font-size: 11px; font-weight: bold;
+                color: #94a3b8; font-size: 10px; font-weight: bold;
                 background: #1e293b; padding: 3px; border-radius: 3px;
             }
             QWidget#videoSurface { background-color: #0b0f11; }
             QPushButton {
                 background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-                border-radius: 5px; padding: 6px; font-weight: bold;
+                border-radius: 5px; padding: 5px; font-weight: bold; font-size: 11px;
             }
             QPushButton:hover:enabled { background: #334155; }
             QPushButton:disabled { color: #475569; border-color: #1e293b; }
+            QPushButton#compMode {
+                background: #1e293b; border-color: #475569; color: #cbd5e1;
+            }
+            QPushButton#compMode:checked {
+                background: #064e3b; border-color: #10b981; color: #a7f3d0;
+            }
             QPushButton#estop {
                 background: #7f1d1d; border-color: #b91c1c; color: #fee2e2;
-                font-size: 15px;
+                font-size: 14px;
             }
             QPushButton#estop:hover { background: #991b1b; }
             QPushButton#utility {
@@ -387,35 +410,94 @@ class GcsWindow(QMainWindow):
                 color: #94a3b8; font-weight: normal; font-size: 11px;
             }
             QPushButton#utility:hover { background: #1e293b; color: #e2e8f0; }
-            QStatusBar { color: #64748b; }
+            QStatusBar { color: #94a3b8; font-size: 11px; }
         """)
+
+    # ------------------------------------------------- competition & mission
+
+    def _is_mission_active(self) -> bool:
+        return bool(getattr(self.mission_map, '_mission_active', False))
+
+    def _set_competition_mode(self, enabled: bool) -> None:
+        self.competition_mode = bool(enabled)
+        if self.competition_mode:
+            self.btn_comp_mode.setText('YARIŞMA MODU: AÇIK (Manuel & Simülasyon Kilitli)')
+            if self.mode != MODE_AUTO:
+                self.mode = MODE_AUTO
+                self.link.send_mode(MODE_AUTO)
+            # Stop and hide desktop test simulation / sample detection buttons
+            if hasattr(self.mission_map, 'btn_sim'):
+                if self.mission_map.btn_sim.isChecked():
+                    self.mission_map.btn_sim.setChecked(False)
+                    self.mission_map._on_toggle_sim(False)
+                self.mission_map.btn_sim.setVisible(False)
+            if hasattr(self.mission_map, 'btn_det'):
+                self.mission_map.btn_det.setVisible(False)
+            self.status.showMessage(
+                'Yarışma Modu AÇIK — Test butonları gizlendi, yalnızca otonom mod aktif.', 5000
+            )
+        else:
+            self.btn_comp_mode.setText('YARIŞMA MODU: KAPALI (Test Araçları Açık)')
+            if hasattr(self.mission_map, 'btn_sim'):
+                self.mission_map.btn_sim.setVisible(True)
+            if hasattr(self.mission_map, 'btn_det'):
+                self.mission_map.btn_det.setVisible(True)
+            self.status.showMessage(
+                'Yarışma Modu KAPALI — Masaüstü/havuz test araçları görünür.', 4000
+            )
+
+    def _on_mission_start_requested(self, waypoints: dict) -> None:
+        if self.mode != MODE_AUTO:
+            self.mode = MODE_AUTO
+            self.link.send_mode(MODE_AUTO)
+        self.status.showMessage(
+            'Otonom görev başlatıldı — Görev boyunca manuel kontrol kilitli.', 5000
+        )
+
+    def _on_mission_cancel_requested(self) -> None:
+        self.status.showMessage('Görev iptal edildi.', 4000)
 
     # ------------------------------------------------------------ main tick
 
     def _tick(self) -> None:
         js = self.joystick.poll()
-        rov = self.keyboard.poll()
+        manual_locked = self.competition_mode or self._is_mission_active()
 
-        if js['toggle_mode']:
-            self._toggle_mode()
         if js['estop'] and not self.estop:
             self._set_estop(True)
         if js['clear_estop'] and self.estop:
             self._set_estop(False)
 
-        if js['buttons'] & Button.ARM:
-            self.armed = True
-        elif js['buttons'] & Button.DISARM:
-            self.armed = False
+        if manual_locked:
+            if self.mode != MODE_AUTO:
+                self.mode = MODE_AUTO
+                self.link.send_mode(MODE_AUTO)
+            surge = sway = heave = yaw = 0.0
+            buttons = 0
+        else:
+            if js['toggle_mode']:
+                self._toggle_mode()
+            if js['buttons'] & Button.ARM:
+                self.armed = True
+            elif js['buttons'] & Button.DISARM:
+                self.armed = False
+            surge = js['surge']
+            sway = js['sway']
+            heave = js['heave']
+            yaw = js['yaw']
+            buttons = js['buttons']
 
         packet = ControlPacket(
             mode=self.mode,
             armed=self.armed,
-            surge=js['surge'], sway=js['sway'],
-            heave=js['heave'], yaw=js['yaw'],
-            rov_surge=rov['surge'],
-            rov_heave=rov['heave'], rov_yaw=rov['yaw'],
-            buttons=js['buttons'] | rov['buttons'],
+            surge=surge,
+            sway=sway,
+            heave=heave,
+            yaw=yaw,
+            rov_surge=0.0,
+            rov_heave=0.0,
+            rov_yaw=0.0,
+            buttons=buttons,
         )
         self.link.send_control(packet)
 
@@ -426,12 +508,10 @@ class GcsWindow(QMainWindow):
 
         self._refresh(js)
 
-        for message in self.keyboard.drain_messages():
-            self.status.showMessage(message, 3000)
-
     def _refresh(self, js: dict) -> None:
         tlm = self.link.telemetry
         online = self.link.connected
+        manual_locked = self.competition_mode or self._is_mission_active()
 
         self.r_link.set('ONLINE' if online else 'OFFLINE',
                         self.OK if online else self.BAD)
@@ -459,10 +539,12 @@ class GcsWindow(QMainWindow):
         else:
             self.r_quality.set('—', self.BAD)
 
+        altitude_m = float(getattr(tlm, 'altitude', 0.0))
         self.r_roll.set(f'{tlm.roll:+.1f}°')
         self.r_pitch.set(f'{tlm.pitch:+.1f}°')
         self.r_yaw.set(f'{tlm.yaw:+.1f}°')
         self.r_depth.set(f'{tlm.depth:.2f} m')
+        self.r_altitude.set(f'{altitude_m:.2f} m')
         self.r_temp.set(f'{tlm.water_temp:.1f} °C')
 
         voltage_colour = self.OK if tlm.voltage >= 14.0 else (
@@ -470,44 +552,69 @@ class GcsWindow(QMainWindow):
         self.r_volt.set(f'{tlm.voltage:.1f} V',
                         voltage_colour if tlm.voltage > 0.0 else self.IDLE)
         self.r_current.set(f'{tlm.current:.1f} A')
-        self.r_line.set(tlm.line_command or '—')
 
         if tlm.thrusters:
-            self.r_thrust.set(' '.join(f'{v:+.2f}' for v in tlm.thrusters))
+            self.r_thrust.set(' '.join(f'{v:+.1f}' for v in tlm.thrusters[:4]))
         else:
             self.r_thrust.set('—')
 
+        # Feed real telemetry coordinates into MissionMapPanel when available on the link
+        if online:
+            pos_x = getattr(tlm, 'x', None)
+            pos_y = getattr(tlm, 'y', None)
+            if pos_x is not None and pos_y is not None:
+                self.mission_map.update_live_telemetry(
+                    float(pos_x),
+                    float(pos_y),
+                    float(tlm.yaw),
+                    depth_m=float(tlm.depth),
+                    altitude_m=altitude_m,
+                )
+
         mode_badge = self._badge('toggle_mode')
+        self.btn_mode.setEnabled(not manual_locked)
         self.btn_mode.setText(
-            f'SWITCH TO AUTO{mode_badge}' if self.mode == MODE_MANUAL
-            else f'SWITCH TO MANUAL{mode_badge}')
+            f'OTONOM MODA GEÇ{mode_badge}' if self.mode == MODE_MANUAL
+            else f'MANUEL MODA GEÇ{mode_badge}'
+        )
         self.btn_arm.setText(
             f'DISARM{self._badge("disarm")}' if self.armed
-            else f'ARM{self._badge("arm")}')
+            else f'ARM{self._badge("arm")}'
+        )
         self.btn_estop.setText(
-            f'CLEAR EMERGENCY STOP{self._badge("clear_estop")}' if self.estop
-            else f'EMERGENCY STOP  [{self._estop_badge()}]')
+            f'ACİL DURDURU KALDIR{self._badge("clear_estop")}' if self.estop
+            else f'ACİL DURDUR  [{self._estop_badge()}]'
+        )
 
         if js['connected']:
             held = js['buttons'] & Button.DEADMAN
-            deadman = 'HELD' if held else 'released'
+            deadman = 'BASILI' if held else 'serbest'
             label = self.cfg['joystick'].get('labels', {}).get('deadman', 'dead-man')
             self.lbl_joystick.setText(
-                f'Joystick: {self.joystick.name} · {label} dead-man {deadman}')
+                f'Joystick: {self.joystick.name} · {label} {deadman}'
+            )
         else:
             self.lbl_joystick.setText(
-                f'Joystick: {self.joystick.error or "not connected"}')
+                f'Joystick: {self.joystick.error or "bağlı değil"}'
+            )
 
     # ------------------------------------------------------------- actions
 
     def _toggle_mode(self) -> None:
+        if self.competition_mode or self._is_mission_active():
+            self.status.showMessage(
+                'Yarışma modunda veya aktif görevde manuel moda geçilemez.', 3000
+            )
+            return
         self.mode = MODE_MANUAL if self.mode == MODE_AUTO else MODE_AUTO
         self.link.send_mode(self.mode)
-        self.status.showMessage(f'Mode → {MODE_NAMES[self.mode]}', 3000)
+        self.status.showMessage(f'Mod → {MODE_NAMES[self.mode]}', 3000)
 
     def _toggle_arm(self) -> None:
         self.armed = not self.armed
-        self.status.showMessage('ARM requested' if self.armed else 'DISARM requested', 3000)
+        self.status.showMessage(
+            'ARM komutu gönderildi' if self.armed else 'DISARM komutu gönderildi', 3000
+        )
 
     def _toggle_estop(self) -> None:
         self._set_estop(not self.estop)
@@ -517,9 +624,11 @@ class GcsWindow(QMainWindow):
         self.link.send_estop(latched)
         if latched:
             self.armed = False
-            self.status.showMessage('EMERGENCY STOP SENT', 0)
+            if self._is_mission_active():
+                self.mission_map._on_cancel_mission()
+            self.status.showMessage('ACİL DURDUR (E-STOP) GÖNDERİLDİ', 0)
         else:
-            self.status.showMessage('Emergency stop cleared', 3000)
+            self.status.showMessage('Acil durdurma kaldırıldı.', 3000)
 
     def _refresh_window(self) -> None:
         for widget in self.findChildren(QWidget):
@@ -528,7 +637,7 @@ class GcsWindow(QMainWindow):
         self.auv_video.restart()
         self.mission_map.refresh()
         QApplication.processEvents()
-        self.status.showMessage('Window refreshed · video receiver restarting…', 4000)
+        self.status.showMessage('Pencere yenilendi · kamera alıcısı yeniden başlatılıyor…', 4000)
         self.setFocus()
 
     def _open_manual(self) -> None:
@@ -538,10 +647,9 @@ class GcsWindow(QMainWindow):
 
         if not os.path.isfile(manual):
             QMessageBox.warning(
-                self, 'Manual not found',
-                f'Expected the manual at:\n\n{manual}\n\n'
-                'It ships with the repository at docs/manual.html — check that '
-                'this checkout is complete.')
+                self, 'Kılavuz bulunamadı',
+                f'Beklenen kılavuz yolu:\n\n{manual}\n\n'
+                'docs/manual.html dosyasının projede mevcut olduğunu kontrol edin.')
             self.setFocus()
             return
 
@@ -549,14 +657,14 @@ class GcsWindow(QMainWindow):
             opened = webbrowser.open(f'file://{manual}')
         except Exception as exc:  # noqa: BLE001
             opened = False
-            self.status.showMessage(f'Could not open the manual: {exc}', 6000)
+            self.status.showMessage(f'Kılavuz açılamadı: {exc}', 6000)
 
         if opened:
-            self.status.showMessage('Field manual opened in your browser', 4000)
+            self.status.showMessage('Saha kılavuzu tarayıcıda açıldı.', 4000)
         else:
             QMessageBox.information(
-                self, 'Open the manual',
-                f'No browser could be launched. Open this file yourself:\n\n{manual}')
+                self, 'Kılavuzu aç',
+                f'Tarayıcı başlatılamadı. Dosyayı elle açın:\n\n{manual}')
 
         self.setFocus()
 
@@ -568,20 +676,7 @@ class GcsWindow(QMainWindow):
         if event.key() == Qt.Key_Space:
             self._toggle_estop()
             return
-        text = event.text()
-        if text:
-            self.keyboard.press(text)
-
-    def keyReleaseEvent(self, event):  # noqa: N802
-        if event.isAutoRepeat():
-            return
-        text = event.text()
-        if text:
-            self.keyboard.release(text)
-
-    def focusOutEvent(self, event):  # noqa: N802
-        self.keyboard.release_all()
-        super().focusOutEvent(event)
+        super().keyPressEvent(event)
 
     def closeEvent(self, event):  # noqa: N802
         self._tx_timer.stop()
@@ -593,13 +688,15 @@ class GcsWindow(QMainWindow):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='AUV 2026 Ground Control Station')
+    parser = argparse.ArgumentParser(description='HÜMA AUV — TEKNOFEST 2027 GCS')
     default_config = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config', 'gcs.yaml')
     parser.add_argument('--config', default=default_config,
                         help='path to gcs.yaml')
     parser.add_argument('--jetson-ip', default=None,
                         help='override the Jetson address from the config')
+    parser.add_argument('--competition', action='store_true',
+                        help='start directly in locked competition mode (no manual/test UI)')
     args = parser.parse_args()
 
     config = load_config(args.config if os.path.exists(args.config) else None)
@@ -607,7 +704,7 @@ def main() -> int:
         config['link']['jetson_ip'] = args.jetson_ip
 
     app = QApplication(sys.argv)
-    window = GcsWindow(config)
+    window = GcsWindow(config, competition_mode=args.competition)
     window.show()
     return app.exec_()
 
