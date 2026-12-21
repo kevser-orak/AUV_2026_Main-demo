@@ -5,25 +5,6 @@ This module is the single source of truth for the format, and it is imported
 verbatim by BOTH sides. It therefore uses nothing but the standard library —
 no rclpy, no numpy — so the ground laptop can run the GCS with only a checkout
 of this repository and a Python interpreter.
-
-Framing
-    Every datagram is  [ 20-byte header ][ payload ][ 4-byte CRC32 ]
-
-    header := magic(4s) version(B) msg_type(B) seq(I) timestamp(d) length(H)
-
-    The CRC32 covers the header and the payload together, so a truncated or
-    corrupted datagram is dropped rather than half-interpreted. UDP already
-    checksums, but a 16-bit checksum over a link this noisy is not enough to
-    bet a thruster command on.
-
-Channels
-    GCS -> Jetson   UDP port 9000   CONTROL at 50 Hz, plus event messages
-    Jetson -> GCS   UDP port 9001   TELEMETRY at 20 Hz
-
-Why CONTROL is a packed struct and TELEMETRY is JSON: control is hot-path and
-fixed-shape, so it gets a 46-byte struct that never allocates and never varies.
-Telemetry is read by a UI that will grow fields all season, so it gets JSON and
-can be extended on one side without breaking the other.
 """
 
 from __future__ import annotations
@@ -40,8 +21,6 @@ VERSION = 1
 DEFAULT_CONTROL_PORT = 9000     # GCS -> Jetson
 DEFAULT_TELEMETRY_PORT = 9001   # Jetson -> GCS
 
-# Largest datagram we will ever build or accept. Telemetry JSON is ~1 kB; this
-# leaves room to grow while staying under any sane path MTU after fragmentation.
 MAX_PACKET_BYTES = 8192
 
 
@@ -50,13 +29,15 @@ MAX_PACKET_BYTES = 8192
 # --------------------------------------------------------------------------
 
 class MsgType:
-    CONTROL = 1          # GCS -> Jetson, 50 Hz pilot input
+    CONTROL = 1          # GCS -> Jetson, 50 Hz pilot input (disabled during auto mission)
     TELEMETRY = 2        # Jetson -> GCS, 20 Hz vehicle state
-    RELEASE_MINIROV = 3  # GCS -> Jetson, operator pressed release
+    RELEASE_MINIROV = 3  # Legacy (kept for wire compatibility)
     ESTOP = 4            # GCS -> Jetson, latch/clear emergency stop
     SET_MODE = 5         # GCS -> Jetson, AUTO / MANUAL
     PING = 6             # GCS -> Jetson, round-trip probe
     PONG = 7             # Jetson -> GCS, reply carrying the ping's timestamp
+    MISSION_START = 8    # GCS -> Jetson, JSON waypoints + start autonomous mission
+    MISSION_CANCEL = 9   # GCS -> Jetson, abort active autonomous mission
 
 
 MODE_AUTO = 0
@@ -107,13 +88,7 @@ def encode(msg_type: int, payload: bytes, seq: int, timestamp: float | None = No
 
 
 def decode(datagram: bytes) -> tuple[int, int, float, bytes]:
-    """
-    Validate a datagram and return (msg_type, seq, timestamp, payload).
-
-    Raises ProtocolError on anything that does not verify — the caller should
-    simply drop the packet and carry on; a bad packet is never worth stalling
-    the loop over.
-    """
+    """Validate a datagram and return (msg_type, seq, timestamp, payload)."""
     if len(datagram) < HEADER_SIZE + CRC_SIZE:
         raise ProtocolError(f'runt packet of {len(datagram)} B')
 
@@ -140,7 +115,6 @@ def decode(datagram: bytes) -> tuple[int, int, float, bytes]:
 #  CONTROL — the hot path
 # --------------------------------------------------------------------------
 
-# mode, armed, 4x AUV axes, 4x miniROV axes, button mask
 _CONTROL = struct.Struct('<BB4f4fI')
 CONTROL_SIZE = _CONTROL.size
 
@@ -152,21 +126,12 @@ class ControlPacket:
     mode: int = MODE_AUTO
     armed: bool = False
 
-    # Main AUV — 8BitDo joystick
     surge: float = 0.0
     sway: float = 0.0
     heave: float = 0.0
     yaw: float = 0.0
 
-    # Mini ROV — keyboard. Independent fields, so both vehicles can be flown
-    # at the same instant by the same packet.
-    #
-    # rov_sway is RESERVED and always zero. The Mini ROV's four thrusters are
-    # two horizontal (surge + yaw) and two vertical (heave + roll) — nothing
-    # pushes it sideways, so the Fy row of its allocation matrix is all zeros
-    # and any sway demand is silently discarded downstream. The slot is kept so
-    # the struct size never changes; reuse it if a lateral or pitch thruster is
-    # ever fitted.
+    # Legacy Mini ROV slots kept so wire struct size never changes
     rov_surge: float = 0.0
     rov_sway: float = 0.0
     rov_heave: float = 0.0
@@ -191,8 +156,6 @@ class ControlPacket:
                 f'CONTROL payload is {len(payload)} B, expected {CONTROL_SIZE}')
         (mode, armed, surge, sway, heave, yaw,
          rov_surge, rov_sway, rov_heave, rov_yaw, buttons) = _CONTROL.unpack(payload)
-        # Clamp on receipt too: a corrupt-but-CRC-valid sender must never be
-        # able to command more than full stick.
         return cls(
             mode=mode, armed=bool(armed),
             surge=_clamp(surge), sway=_clamp(sway),
@@ -246,6 +209,24 @@ def unpack_mode(payload: bytes) -> int:
     return mode
 
 
+def pack_json(data: dict) -> bytes:
+    """Serialize a dict payload (e.g., MISSION_START waypoints) as compact UTF-8 JSON."""
+    if not isinstance(data, dict):
+        raise ProtocolError('JSON payload must be a dict')
+    return json.dumps(data, separators=(',', ':')).encode('utf-8')
+
+
+def unpack_json(payload: bytes) -> dict:
+    """Deserialize a UTF-8 JSON dict payload."""
+    try:
+        data = json.loads(payload.decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProtocolError(f'malformed JSON payload: {exc}') from exc
+    if not isinstance(data, dict):
+        raise ProtocolError('JSON payload is not an object')
+    return data
+
+
 # --------------------------------------------------------------------------
 #  TELEMETRY — extensible on purpose
 # --------------------------------------------------------------------------
@@ -255,17 +236,37 @@ class Telemetry:
     """
     Vehicle state pushed to the ground at telemetry_rate_hz.
 
-    Add fields freely: the GCS reads by key with a default, so a Jetson running
-    newer code never breaks an older GCS and vice versa.
+    Add fields freely: both ends read by key with defaults so updates stay
+    backward-compatible across Jetson and GCS.
     """
 
-    # Attitude (degrees, so the UI does not have to convert)
+    # Attitude (degrees)
     roll: float = 0.0
     pitch: float = 0.0
     yaw: float = 0.0
 
+    # Depth / seafloor altitude / environment
     depth: float = 0.0
+    altitude: float = 0.0       # seafloor height (irtifa), meters
     water_temp: float = 0.0
+
+    # Navigation & localization (TEKNOFEST İleri Kategori)
+    x: float = 0.0              # local arena X (meters)
+    y: float = 0.0              # local arena Y (meters)
+    speed: float = 0.0          # forward speed (m/s)
+    lat: float = 0.0            # WGS84 latitude (degrees)
+    lon: float = 0.0            # WGS84 longitude (degrees)
+    gps_fix: bool = False
+    pose_valid: bool = False    # True once Jetson publishes valid x/y pose
+    surfaced: bool = False      # True while vehicle is at surface
+
+    # Automatic vision target detection (repeated in telemetry with monotonic det_id)
+    det_id: int = 0             # 0 = none; increment on each new confirmed detection
+    det_label: str = ''
+    det_conf: float = 0.0
+    det_x: float = 0.0          # estimated target X (meters)
+    det_y: float = 0.0          # estimated target Y (meters)
+    det_bbox: list[int] = field(default_factory=list)  # [x1, y1, x2, y2] in camera px
 
     # Mission / control
     mission_state: str = 'UNKNOWN'
@@ -280,7 +281,7 @@ class Telemetry:
 
     thrusters: list[float] = field(default_factory=list)
 
-    # Mini ROV
+    # Legacy Mini ROV fields (kept for compatibility with existing Jetson bridge)
     minirov_online: bool = False
     minirov_armed: bool = False
     minirov_voltage: float = 0.0
@@ -305,8 +306,6 @@ class Telemetry:
 
         obj = cls()
         for key, value in data.items():
-            # Unknown keys are ignored rather than fatal: that is what lets the
-            # two sides be deployed independently.
             if hasattr(obj, key):
                 setattr(obj, key, value)
         return obj
@@ -317,13 +316,7 @@ class Telemetry:
 # --------------------------------------------------------------------------
 
 class SequenceTracker:
-    """
-    Rejects stale/duplicate packets and measures loss on one direction.
-
-    UDP reorders. Acting on a control frame that predates one already applied
-    would make the vehicle twitch backwards in time, so anything not newer than
-    the last accepted sequence is dropped.
-    """
+    """Rejects stale/duplicate packets and measures loss on one direction."""
 
     def __init__(self, window: int = 200):
         self.window = window
@@ -339,7 +332,6 @@ class SequenceTracker:
             self.received = 1
             return True
 
-        # Treat a large backwards jump as the peer restarting its counter.
         delta = seq - self.last_seq
         if delta <= 0:
             if delta < -self.window:

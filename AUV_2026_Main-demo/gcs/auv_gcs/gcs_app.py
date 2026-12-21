@@ -185,6 +185,8 @@ class GcsWindow(QMainWindow):
         self.estop = False
         self.competition_mode = False
         self._ping_divider = 0
+        self._last_det_id = 0
+        self._prev_surfaced = False
 
         self._build_ui()
         self._apply_style()
@@ -425,7 +427,6 @@ class GcsWindow(QMainWindow):
             if self.mode != MODE_AUTO:
                 self.mode = MODE_AUTO
                 self.link.send_mode(MODE_AUTO)
-            # Stop and hide desktop test simulation / sample detection buttons
             if hasattr(self.mission_map, 'btn_sim'):
                 if self.mission_map.btn_sim.isChecked():
                     self.mission_map.btn_sim.setChecked(False)
@@ -447,15 +448,19 @@ class GcsWindow(QMainWindow):
             )
 
     def _on_mission_start_requested(self, waypoints: dict) -> None:
+        self._last_det_id = 0
+        self._prev_surfaced = False
         if self.mode != MODE_AUTO:
             self.mode = MODE_AUTO
             self.link.send_mode(MODE_AUTO)
+        self.link.send_mission_start(waypoints, coord_mode='local')
         self.status.showMessage(
-            'Otonom görev başlatıldı — Görev boyunca manuel kontrol kilitli.', 5000
+            "Otonom görev Jetson'a gönderildi — Görev boyunca kontrol hattı kilitli.", 5000
         )
 
     def _on_mission_cancel_requested(self) -> None:
-        self.status.showMessage('Görev iptal edildi.', 4000)
+        self.link.send_mission_cancel()
+        self.status.showMessage('Görev iptal komutu gönderildi.', 4000)
 
     # ------------------------------------------------------------ main tick
 
@@ -487,19 +492,21 @@ class GcsWindow(QMainWindow):
             yaw = js['yaw']
             buttons = js['buttons']
 
-        packet = ControlPacket(
-            mode=self.mode,
-            armed=self.armed,
-            surge=surge,
-            sway=sway,
-            heave=heave,
-            yaw=yaw,
-            rov_surge=0.0,
-            rov_heave=0.0,
-            rov_yaw=0.0,
-            buttons=buttons,
-        )
-        self.link.send_control(packet)
+        # Otonom görev aktifken araca kontrol paketi gönderme (şartname kuralı)
+        if not self._is_mission_active():
+            packet = ControlPacket(
+                mode=self.mode,
+                armed=self.armed,
+                surge=surge,
+                sway=sway,
+                heave=heave,
+                yaw=yaw,
+                rov_surge=0.0,
+                rov_heave=0.0,
+                rov_yaw=0.0,
+                buttons=buttons,
+            )
+            self.link.send_control(packet)
 
         self._ping_divider += 1
         if self._ping_divider >= max(1, int(self.cfg['link']['send_rate_hz'])):
@@ -558,17 +565,37 @@ class GcsWindow(QMainWindow):
         else:
             self.r_thrust.set('—')
 
-        # Feed real telemetry coordinates into MissionMapPanel when available on the link
+        # Feed real telemetry, surfacing, and vision detections into MissionMapPanel
         if online:
-            pos_x = getattr(tlm, 'x', None)
-            pos_y = getattr(tlm, 'y', None)
-            if pos_x is not None and pos_y is not None:
+            if getattr(tlm, 'pose_valid', False):
                 self.mission_map.update_live_telemetry(
-                    float(pos_x),
-                    float(pos_y),
+                    float(tlm.x),
+                    float(tlm.y),
                     float(tlm.yaw),
                     depth_m=float(tlm.depth),
                     altitude_m=altitude_m,
+                )
+
+            surfaced = bool(getattr(tlm, 'surfaced', False))
+            if surfaced and not self._prev_surfaced and self._is_mission_active():
+                self.mission_map.mark_surfaced()
+            self._prev_surfaced = surfaced
+
+            det_id = int(getattr(tlm, 'det_id', 0))
+            if det_id > 0 and det_id != self._last_det_id:
+                self._last_det_id = det_id
+                raw_bbox = getattr(tlm, 'det_bbox', [])
+                bbox = (
+                    (int(raw_bbox[0]), int(raw_bbox[1]), int(raw_bbox[2]), int(raw_bbox[3]))
+                    if len(raw_bbox) >= 4
+                    else None
+                )
+                self.mission_map.register_detection(
+                    label=str(getattr(tlm, 'det_label', '') or 'Hedef Obje'),
+                    confidence=float(getattr(tlm, 'det_conf', 0.0)),
+                    x=float(getattr(tlm, 'det_x', tlm.x)),
+                    y=float(getattr(tlm, 'det_y', tlm.y)),
+                    bbox=bbox,
                 )
 
         mode_badge = self._badge('toggle_mode')

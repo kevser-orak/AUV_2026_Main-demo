@@ -89,6 +89,19 @@ class Link:
     def send_ping(self) -> bool:
         return self._send(MsgType.PING, b'', timestamp=time.time())
 
+    def send_mission_start(self, waypoints: dict, coord_mode: str = 'local') -> bool:
+        clean_wp = {}
+        for name, pt in (waypoints or {}).items():
+            clean_wp[name] = [float(pt[0]), float(pt[1])] if pt is not None else None
+        payload = protocol.pack_json({
+            'coord_mode': coord_mode,
+            'waypoints': clean_wp,
+        })
+        return self._send(MsgType.MISSION_START, payload)
+
+    def send_mission_cancel(self) -> bool:
+        return self._send(MsgType.MISSION_CANCEL, b'')
+
     # ------------------------------------------------------------------ rx
 
     def _rx_loop(self) -> None:
