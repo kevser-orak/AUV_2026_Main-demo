@@ -3,7 +3,7 @@
 Ground Control Station — main window (TEKNOFEST 2027 İleri Kategori).
 
 Layout:
-- Main (left/center): Full-height MissionMapPanel (4x4m squares, timer, event log, target snapshot)
+- Main (left/center): Full-height MissionMapPanel (Zoom/Pan, GPS/Metre, 4x4m squares, timer, event log, target snapshot)
 - Sidebar (right): 16:9 Live Camera + Link/Mode + Vehicle Telemetry (incl. Altitude) + Safety/Competition Controls
 
     python3 -m auv_gcs.gcs_app --config ../config/gcs.yaml
@@ -422,40 +422,31 @@ class GcsWindow(QMainWindow):
 
     def _set_competition_mode(self, enabled: bool) -> None:
         self.competition_mode = bool(enabled)
+        self.mission_map.set_competition_mode(self.competition_mode)
         if self.competition_mode:
             self.btn_comp_mode.setText('YARIŞMA MODU: AÇIK (Manuel & Simülasyon Kilitli)')
             if self.mode != MODE_AUTO:
                 self.mode = MODE_AUTO
                 self.link.send_mode(MODE_AUTO)
-            if hasattr(self.mission_map, 'btn_sim'):
-                if self.mission_map.btn_sim.isChecked():
-                    self.mission_map.btn_sim.setChecked(False)
-                    self.mission_map._on_toggle_sim(False)
-                self.mission_map.btn_sim.setVisible(False)
-            if hasattr(self.mission_map, 'btn_det'):
-                self.mission_map.btn_det.setVisible(False)
             self.status.showMessage(
-                'Yarışma Modu AÇIK — Test butonları gizlendi, yalnızca otonom mod aktif.', 5000
+                'Yarışma Modu AÇIK — Test araçları gizlendi, yalnızca otonom mod aktif.', 5000
             )
         else:
             self.btn_comp_mode.setText('YARIŞMA MODU: KAPALI (Test Araçları Açık)')
-            if hasattr(self.mission_map, 'btn_sim'):
-                self.mission_map.btn_sim.setVisible(True)
-            if hasattr(self.mission_map, 'btn_det'):
-                self.mission_map.btn_det.setVisible(True)
             self.status.showMessage(
                 'Yarışma Modu KAPALI — Masaüstü/havuz test araçları görünür.', 4000
             )
 
-    def _on_mission_start_requested(self, waypoints: dict) -> None:
+    def _on_mission_start_requested(self, waypoints: dict, coord_mode: str) -> None:
         self._last_det_id = 0
         self._prev_surfaced = False
         if self.mode != MODE_AUTO:
             self.mode = MODE_AUTO
             self.link.send_mode(MODE_AUTO)
-        self.link.send_mission_start(waypoints, coord_mode='local')
+        self.link.send_mission_start(waypoints, coord_mode=coord_mode)
+        mode_lbl = 'GPS' if coord_mode == 'gps' else 'Yerel Metre'
         self.status.showMessage(
-            "Otonom görev Jetson'a gönderildi — Görev boyunca kontrol hattı kilitli.", 5000
+            f"Otonom görev ({mode_lbl}) Jetson'a gönderildi — Kontrol hattı kilitli.", 5000
         )
 
     def _on_mission_cancel_requested(self) -> None:
@@ -565,12 +556,28 @@ class GcsWindow(QMainWindow):
         else:
             self.r_thrust.set('—')
 
-        # Feed real telemetry, surfacing, and vision detections into MissionMapPanel
+        # Feed real telemetry, GPS fix, surfacing, and vision detections into MissionMapPanel
         if online:
-            if getattr(tlm, 'pose_valid', False):
+            lat = float(getattr(tlm, 'lat', 0.0))
+            lon = float(getattr(tlm, 'lon', 0.0))
+            gps_fix = bool(getattr(tlm, 'gps_fix', False))
+            pose_valid = bool(getattr(tlm, 'pose_valid', False))
+
+            if gps_fix:
+                self.mission_map.update_live_gps(lat, lon)
+
+            if pose_valid:
                 self.mission_map.update_live_telemetry(
                     float(tlm.x),
                     float(tlm.y),
+                    float(tlm.yaw),
+                    depth_m=float(tlm.depth),
+                    altitude_m=altitude_m,
+                )
+            elif gps_fix:
+                self.mission_map.update_live_telemetry_from_gps(
+                    lat,
+                    lon,
                     float(tlm.yaw),
                     depth_m=float(tlm.depth),
                     altitude_m=altitude_m,
